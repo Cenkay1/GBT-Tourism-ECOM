@@ -9,7 +9,7 @@
 // Kapatma oturum boyu hatırlanır (sessionStorage): aynı ziyaretçi her sayfada
 // yeniden görmesin, ama siteye tekrar gelen biri duyuruyu görsün —
 // localStorage kullanılsaydı duyuru bir kez kapatılıp sonsuza dek kaybolurdu.
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   SITE_NOTICE_ACTIVE,
   SITE_NOTICE_TITLE,
@@ -19,30 +19,46 @@ import { COMPANY, telHref } from "@/lib/company";
 
 const STORAGE_KEY = "gbt_duyuru_kapali";
 
+// Kapatma durumu sessionStorage'da, yani React'in dışında bir "store".
+// useSyncExternalStore tam bu iş için var: effect içinde setState çağırmak
+// (kaskad render) yerine değer doğrudan kaynaktan okunuyor ve sunucu için
+// ayrı bir anlık görüntü veriliyor — hidrasyon uyuşmazlığı olmuyor.
+const listeners = new Set<() => void>();
+
+function subscribe(onChange: () => void): () => void {
+  listeners.add(onChange);
+  return () => listeners.delete(onChange);
+}
+
+function isDismissed(): boolean {
+  try {
+    return sessionStorage.getItem(STORAGE_KEY) === "1";
+  } catch {
+    // Gizli sekmede sessionStorage erişimi engellenebilir; duyuru görünür kalır.
+    return false;
+  }
+}
+
+// Sunucuda sessionStorage yok: duyuru GÖRÜNÜR kabul edilir. Tersi yapılsaydı
+// duyuru her yüklemede bir an gecikmeyle "zıplayarak" açılırdı.
+function isDismissedOnServer(): boolean {
+  return false;
+}
+
 export default function SiteNotice() {
-  // Sunucuda ve ilk boyamada GÖRÜNÜR başlar; kapatılmış olup olmadığı
-  // yalnız tarayıcıda bilinebiliyor. Tersi yapılsaydı duyuru her yüklemede
-  // bir an gecikmeyle "zıplayarak" açılırdı.
-  const [hidden, setHidden] = useState(false);
+  const hidden = useSyncExternalStore(subscribe, isDismissed, isDismissedOnServer);
 
-  useEffect(() => {
-    try {
-      if (sessionStorage.getItem(STORAGE_KEY) === "1") setHidden(true);
-    } catch {
-      // Gizli sekmede sessionStorage erişimi engellenebilir; duyuru görünür kalır.
-    }
-  }, []);
-
-  if (!SITE_NOTICE_ACTIVE || hidden) return null;
-
-  function close() {
-    setHidden(true);
+  const close = useCallback(() => {
     try {
       sessionStorage.setItem(STORAGE_KEY, "1");
     } catch {
       // Saklayamazsak sorun değil: sayfa değişince duyuru yine çıkar.
     }
-  }
+    // Aboneleri uyar: şerit bu render'da kaybolur.
+    for (const l of listeners) l();
+  }, []);
+
+  if (!SITE_NOTICE_ACTIVE || hidden) return null;
 
   return (
     <div
