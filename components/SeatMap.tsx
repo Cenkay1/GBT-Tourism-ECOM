@@ -43,6 +43,7 @@ export default function SeatMap({
               soldSeats: departure.soldSeats,
               blockedSeats: departure.blockedSeats,
               seatGenders: departure.seatGenders,
+              myCartSeats: departure.myCartSeats,
               // Araç sefere göre değişebilir: düzen seçili seferden gelir.
               vehicleType: departure.vehicleType,
               seatRows: departure.seatRows,
@@ -53,11 +54,26 @@ export default function SeatMap({
       ),
     [tour, departure]
   );
-  const [selected, setSelected] = useState<Picked[]>([]);
+  // Sepette tutulan koltuklar seçili olarak başlar: müşteri sayfayı
+  // yenilediğinde ya da geri döndüğünde seçimini kaybetmesin. Bunlar
+  // sunucuda zaten kilitli (SEPETIMDE durumu).
+  const cartSeats: Picked[] = useMemo(() => {
+    const codes = departure?.myCartSeats ?? tour.myCartSeats ?? [];
+    const genders = departure?.seatGenders ?? tour.seatGenders ?? {};
+    return codes.map((code) => ({ code, gender: (genders[code] ?? "E") as Gender }));
+  }, [departure, tour]);
+
+  const [selected, setSelected] = useState<Picked[]>(cartSeats);
   const [picking, setPicking] = useState<string | null>(null);
   const [warning, setWarning] = useState<string>("");
   const [adding, startAdding] = useTransition();
   const router = useRouter();
+
+  // Seçimin tamamı zaten sepette mi? O zaman buton "Devam Et" olur ve
+  // doğrudan forma geçilir (sunucuya yeniden eklemek süreyi boşuna yeniler).
+  const alreadyInCart =
+    selected.length > 0 &&
+    selected.every((s) => cartSeats.some((c) => c.code === s.code));
 
   // Koltuklar "Sepete Ekle" ile SUNUCUDA kilitlenir; ardından rezervasyon
   // formuna geçilir. Önceden koltuk ödeme adımına kadar hiç tutulmuyordu ve
@@ -69,6 +85,10 @@ export default function SeatMap({
       return;
     }
     setWarning("");
+    if (alreadyInCart) {
+      goToCheckout();
+      return;
+    }
     startAdding(async () => {
       const res = await addToCartAction({
         tourId: tour.id,
@@ -105,6 +125,8 @@ export default function SeatMap({
 
   function onSeatClick(code: string, status: string) {
     setWarning("");
+    // SEPETIMDE: koltuk bu müşterinin sepetinde — tıklanabilir (seçimden
+    // çıkarılabilir), "dolu" gibi davranılmaz.
     if (status === "SATILDI" || status === "BLOKE") return;
     if (isSelected(code)) {
       setSelected((prev) => prev.filter((s) => s.code !== code));
@@ -161,6 +183,7 @@ export default function SeatMap({
 
   // Koltuğun üzerine gelince görünen açıklama. Kısıtlı koltukta SEBEBİ yazar.
   function seatTitle(code: string, status: string, gender?: Gender | null) {
+    if (status === "SEPETIMDE") return `${code} — sepetinizde tutuluyor`;
     if (status === "BLOKE") return `${code} — satışa kapalı`;
     if (status === "SATILDI")
       return `${code} — dolu${gender ? " (" + genderLabel(gender) + ")" : ""}`;
@@ -173,7 +196,7 @@ export default function SeatMap({
   }
 
   function seatClasses(code: string, status: string, gender?: Gender | null) {
-    if (isSelected(code)) {
+    if (isSelected(code) || status === "SEPETIMDE") {
       const g = selected.find((s) => s.code === code)!.gender;
       return g === "K" ? "bg-pink-600 text-white" : "bg-blue-600 text-white";
     }
@@ -277,7 +300,7 @@ export default function SeatMap({
           <Legend className="bg-emerald-100 ring-2 ring-inset ring-pink-400" label="Sadece kadın" />
           <Legend className="bg-emerald-100 ring-2 ring-inset ring-blue-400" label="Sadece erkek" />
           <Legend className="bg-slate-200" label="Kapalı" />
-          <Legend className="bg-blue-600" label="Seçtiğiniz" />
+          <Legend className="bg-blue-600" label="Seçtiğiniz / sepetinizde" />
         </div>
       </div>
 
@@ -320,6 +343,8 @@ export default function SeatMap({
             ? "Sepete ekleniyor…"
             : selected.length === 0
             ? "Koltuk Seçin"
+            : alreadyInCart
+            ? `Devam Et (${selected.length} koltuk)`
             : `Sepete Ekle (${selected.length} koltuk)`}
         </button>
         <p className="mt-2 text-center text-[11px] text-slate-400">

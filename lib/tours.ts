@@ -167,6 +167,7 @@ function toTour(
     bus?: Bus;
     amenities?: Amenity[];
     excludedAmenities?: Amenity[];
+    myCartSeats?: string[];
   }
 ): Tour {
   return {
@@ -203,6 +204,7 @@ function toTour(
     balanceDueDays: row.balanceDueDays ?? 5,
     sold: extra?.sold,
     soldSeats: extra?.soldSeats,
+    myCartSeats: extra?.myCartSeats,
     blockedSeats: extra?.blockedSeats,
     seatGenders: extra?.seatGenders,
     places: extra?.places,
@@ -241,7 +243,16 @@ async function resolveAmenities(ids: string[]): Promise<Amenity[]> {
 // Koltuk durumu ve kontenjan sefer bazlıdır. Bu yardımcı bir turun tüm
 // seferlerini durumlarıyla birlikte kurar ve geriye dönük uyumluluk için
 // en yakın AKTIF seferin durumunu "tur seviyesi" alanlara da yansıtır.
-type SeatRow = { code: string; status: string; gender: string | null; departureId: string | null };
+type SeatRow = {
+  code: string;
+  status: string;
+  gender: string | null;
+  departureId: string | null;
+  // Sepet kilidi: holdToken çerezdeki sepet anahtarı, holdExpiresAt bitişi.
+  // Rezervasyon kilidinde ikisi de null (bkz. prisma/schema.prisma Seat).
+  holdToken?: string | null;
+  holdExpiresAt?: Date | null;
+};
 type DepartureRow = {
   id: string;
   departureDate: Date;
@@ -266,7 +277,9 @@ async function buildDepartures(
   },
   departureRows: DepartureRow[],
   seatRows: SeatRow[],
-  defaultBus?: Bus
+  defaultBus?: Bus,
+  // Müşterinin sepet anahtarı — o sepete ait kilitler "dolu" sayılmaz.
+  cartToken?: string | null
 ): Promise<{ departures: TourDeparture[]; primary?: TourDeparture }> {
   const now = new Date();
   // KONTENJAN: sefer başına satılan kişi sayısı (ödenen + bekleyen).
@@ -288,13 +301,33 @@ async function buildDepartures(
     }
   }
 
+  const now2 = new Date();
+  // Bu müşterinin sepetinde tuttuğu koltuklar: KILITLI + holdToken eşleşiyor
+  // + süresi dolmamış. Bunlar "dolu" DEĞİL — sahibi onları seçmeye devam
+  // edebilir, başkası alamaz.
+  const isMyCartSeat = (s: {
+    status: string;
+    holdToken?: string | null;
+    holdExpiresAt?: Date | null;
+  }) =>
+    Boolean(
+      cartToken &&
+        s.status === "KILITLI" &&
+        s.holdToken === cartToken &&
+        s.holdExpiresAt &&
+        s.holdExpiresAt > now2
+    );
+
   const departures: TourDeparture[] = departureRows.map((d) => {
     const own = seatRows.filter((s) => s.departureId === d.id);
+    const myCartRows = own.filter(isMyCartSeat);
     const takenRows = own.filter(
-      (s) => s.status === "SATILDI" || s.status === "KILITLI"
+      (s) => (s.status === "SATILDI" || s.status === "KILITLI") && !isMyCartSeat(s)
     );
     const seatGenders: Record<string, Gender> = {};
-    for (const s of takenRows) {
+    // Sepetimdeki koltukların cinsiyeti de yazılır: şemada doğru renkle
+    // görünsün ve yan yana kuralı o cinsiyeti bilsin.
+    for (const s of [...takenRows, ...myCartRows]) {
       if (s.gender === "E" || s.gender === "K") seatGenders[s.code] = s.gender;
     }
     // Etkin araç: seferin otobüsü > turun varsayılan otobüsü. Araç yoksa
@@ -322,6 +355,7 @@ async function buildDepartures(
       soldSeats: takenRows.map((s) => s.code),
       blockedSeats: own.filter((s) => s.status === "BLOKE").map((s) => s.code),
       seatGenders,
+      myCartSeats: myCartRows.map((s) => s.code),
     };
   });
 
@@ -432,6 +466,7 @@ export async function getTourById(id: string): Promise<Tour | null> {
     soldSeats: primary?.soldSeats ?? [],
     blockedSeats: primary?.blockedSeats ?? [],
     seatGenders: primary?.seatGenders ?? {},
+    myCartSeats: primary?.myCartSeats ?? [],
     sold: primary?.sold,
     places: toPlaces(row.places ?? []),
   });
@@ -525,7 +560,13 @@ export async function getTourOptions(): Promise<{ slug: string; title: string }[
   return rows;
 }
 
-export async function getTourBySlug(slug: string): Promise<Tour | null> {
+export async function getTourBySlug(
+  slug: string,
+  // Müşterinin sepet anahtarı. Verilirse O SEPETE ait kilitler "dolu"
+  // sayılmaz, myCartSeats'e gider: kendi sepetindeki koltuk müşteriye gri
+  // görünürse seçtiği koltuğa devam edemez.
+  cartToken?: string | null
+): Promise<Tour | null> {
   // Önce süresi dolan geçici koltuk kilitlerini serbest bırak.
   await releaseExpiredHolds();
 
@@ -548,7 +589,8 @@ export async function getTourBySlug(slug: string): Promise<Tour | null> {
     row,
     row.departures as DepartureRow[],
     row.seats,
-    defaultBus
+    defaultBus,
+    cartToken
   );
 
   const amenities = await resolveAmenities(parseJsonArray(row.features));
@@ -562,6 +604,7 @@ export async function getTourBySlug(slug: string): Promise<Tour | null> {
     soldSeats: primary?.soldSeats ?? [],
     blockedSeats: primary?.blockedSeats ?? [],
     seatGenders: primary?.seatGenders ?? {},
+    myCartSeats: primary?.myCartSeats ?? [],
     sold: primary?.sold,
     places: toPlaces(row.places ?? []),
     amenities,

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { currentCartToken } from "@/lib/cart-actions";
 import { getTourBySlug, formatPrice, formatDateTime, resolveDeparture } from "@/lib/tours";
 import { Gender } from "@/lib/shared";
 import { submitCheckout } from "@/lib/checkout-actions";
@@ -24,7 +25,10 @@ export default async function CheckoutPage({
 }) {
   const { tur, koltuklar, adet, durak, sefer, odalar } = await searchParams;
   if (!tur) notFound();
-  const tour = await getTourBySlug(tur);
+  // Sepet anahtarı olmadan müşterinin KENDİ tuttuğu koltuklar "satılmış"
+  // görünür ve aşağıdaki çakışma kontrolü devam etmeyi engeller.
+  const cartToken = await currentCartToken();
+  const tour = await getTourBySlug(tur, cartToken);
   if (!tour) notFound();
 
   // Satın alınan sefer: koltuk durumu, kalkış tarihi ve kontenjan buradan gelir.
@@ -60,7 +64,11 @@ export default async function CheckoutPage({
     return <InvalidState slug={tour.slug} message="Koltuk seçimi bulunamadı." />;
   }
 
-  // Seçilen koltuklardan biri bu arada dolduysa uyar
+  // Seçilen koltuklardan biri bu arada dolduysa uyar.
+  //
+  // Müşterinin KENDİ sepetinde tuttuğu koltuklar çakışma DEĞİLDİR: onları
+  // "Sepete Ekle" ile kendisi kilitledi (getTourBySlug sepet anahtarıyla
+  // çağrıldığı için bunlar soldSeats'e girmiyor, myCartSeats'te duruyor).
   const taken = new Set(departure.soldSeats ?? []);
   const conflict = seats.filter((s) => taken.has(s.code));
   if (conflict.length > 0) {

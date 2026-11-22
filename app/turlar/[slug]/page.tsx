@@ -15,6 +15,7 @@ import {
 } from "@/lib/tours";
 import { MapPinIcon, BusIcon } from "@/components/Icons";
 import { waitlistCountsFor } from "@/lib/waitlist";
+import { currentCartToken } from "@/lib/cart-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,10 @@ export default async function TourDetail({
 }) {
   const { slug } = await params;
   const { hata, iptal } = await searchParams;
-  const tour = await getTourBySlug(slug);
+  // Sepet anahtarı: müşterinin KENDİ sepetindeki koltuklar "dolu" değil
+  // "sizin" olarak görünsün (bkz. lib/tours.ts cartToken).
+  const cartToken = await currentCartToken();
+  const tour = await getTourBySlug(slug, cartToken);
   if (!tour) notFound();
 
   // Müşteriye yalnız satışa açık ve tarihi geçmemiş seferler gösterilir

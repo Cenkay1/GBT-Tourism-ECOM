@@ -2,7 +2,9 @@
 
 export type Category = "YURT_ICI" | "YURT_DISI";
 export type BookingType = "KOLTUK" | "KONTENJAN";
-export type SeatStatus = "BOS" | "KILITLI" | "SATILDI" | "BLOKE";
+// SEPETIMDE: koltuk bu müşterinin sepetinde tutuluyor. Şemada "seçili" gibi
+// gösterilir — dolu DEĞİL, ama başkası da alamaz.
+export type SeatStatus = "BOS" | "KILITLI" | "SATILDI" | "BLOKE" | "SEPETIMDE";
 
 export interface Tour {
   id: string;
@@ -41,6 +43,7 @@ export interface Tour {
   soldSeats?: string[]; // müsait olmayan (satılı veya kilitli) koltuklar
   blockedSeats?: string[]; // admin tarafından online satışa kapatılmış koltuklar (BLOKE)
   seatGenders?: Record<string, Gender>; // dolu koltuk → cinsiyet
+  myCartSeats?: string[]; // bu müşterinin sepetinde tuttuğu koltuklar
   places?: TourPlace[];
   features: string[]; // seçili özellik id'leri
   excludedFeatures: string[]; // fiyata dahil OLMAYAN özellik id'leri
@@ -78,6 +81,10 @@ export interface TourDeparture {
   soldSeats?: string[];
   blockedSeats?: string[];
   seatGenders?: Record<string, Gender>;
+  // BU müşterinin sepetinde tuttuğu koltuklar. soldSeats'e GİRMEZ: kendi
+  // sepetindeki koltuk müşteriye "dolu" görünmemeli, yoksa seçtiği koltuk
+  // gri çıkar ve rezervasyona devam edemez.
+  myCartSeats?: string[];
 }
 
 // Bir seferin koltuk durumu — buildSeatGrid'e tur yerine sefer durumu vermek için.
@@ -86,6 +93,7 @@ export interface SeatState {
   soldSeats?: string[];
   blockedSeats?: string[];
   seatGenders?: Record<string, Gender>;
+  myCartSeats?: string[];
   vehicleType?: VehicleType;
   seatRows?: number;
   doorAfterRow?: number;
@@ -507,8 +515,12 @@ function seatCell(
   code: string,
   taken: Set<string>,
   blocked: Set<string>,
-  genders: Record<string, Gender>
+  genders: Record<string, Gender>,
+  myCart?: Set<string>
 ): Seat {
+  // Kendi sepetimdeki koltuk önce kontrol edilir: "dolu" değil "benim".
+  if (myCart?.has(code))
+    return { code, status: "SEPETIMDE", gender: genders[code] ?? null };
   const isTaken = taken.has(code);
   const isBlocked = !isTaken && blocked.has(code);
   return {
@@ -531,11 +543,14 @@ export function buildSeatGrid(tour: Tour, state?: SeatState): Seat[][] {
   const taken = new Set(state?.soldSeats ?? tour.soldSeats ?? []);
   const blocked = new Set(state?.blockedSeats ?? tour.blockedSeats ?? []);
   const genders = state?.seatGenders ?? tour.seatGenders ?? {};
+  const myCart = new Set(state?.myCartSeats ?? tour.myCartSeats ?? []);
   const vt = state?.vehicleType ?? tour.vehicleType ?? "OTOBUS";
   const plan = map ?? legacySeatMap(vt, rowCount ?? 0, backRowFull ?? false);
   return plan.map((row) =>
     row.map((code) =>
-      code ? seatCell(code, taken, blocked, genders) : { code: "aisle", status: "BOS" as const }
+      code
+        ? seatCell(code, taken, blocked, genders, myCart)
+        : { code: "aisle", status: "BOS" as const }
     )
   );
 }
