@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addToCartAction } from "@/lib/cart-actions";
+import { addToCartAction, removeFromCartAction } from "@/lib/cart-actions";
 import { HOLD_MINUTES } from "@/lib/shared";
 import {
   Tour,
@@ -130,6 +130,14 @@ export default function SeatMap({
     if (status === "SATILDI" || status === "BLOKE") return;
     if (isSelected(code)) {
       setSelected((prev) => prev.filter((s) => s.code !== code));
+      // Koltuk sepette kilitliyse sunucudan da bırak: yalnız yerel seçimi
+      // temizlemek koltuğu başkasına kapalı bırakıyordu.
+      if (status === "SEPETIMDE" && departure) {
+        startAdding(async () => {
+          await removeFromCartAction(departure.id, code);
+          router.refresh();
+        });
+      }
       return;
     }
     if (selected.length >= MAX_SEATS) {
@@ -196,8 +204,15 @@ export default function SeatMap({
   }
 
   function seatClasses(code: string, status: string, gender?: Gender | null) {
+    // Seçili ya da sepette: mavi/pembe dolgu.
+    //
+    // DİKKAT: burada `selected.find(...)!` kullanılamaz. Sepetteki bir koltuk
+    // seçimden çıkarıldığında sunucudan gelen durum bir sonraki tazelemeye
+    // kadar SEPETIMDE kalıyor; bu durumda find() undefined dönüyor ve
+    // `.gender` okuması TypeError fırlatıp tüm şemayı (dolayısıyla ekranı)
+    // çökertiyordu. Cinsiyet artık güvenli sırayla çözülüyor.
     if (isSelected(code) || status === "SEPETIMDE") {
-      const g = selected.find((s) => s.code === code)!.gender;
+      const g = selected.find((s) => s.code === code)?.gender ?? gender ?? "E";
       return g === "K" ? "bg-pink-600 text-white" : "bg-blue-600 text-white";
     }
     if (status === "BLOKE") {
@@ -225,7 +240,8 @@ export default function SeatMap({
   }
 
   return (
-    <div className="space-y-6">
+    // Mobil işlem şeridi içeriği örtmesin: seçim varken alta boşluk eklenir.
+    <div className={`space-y-6 ${selected.length > 0 ? "pb-24 md:pb-0" : ""}`}>
       {stops.length > 0 && (
         <BoardingSelector
           places={tour.places ?? []}
@@ -252,7 +268,11 @@ export default function SeatMap({
           </p>
         )}
 
-        <div className="mx-auto w-fit rounded-xl border-2 border-slate-200 p-4">
+        {/* Şema mobilde taşabiliyor (geniş/serbest koltuk planlarında 5+
+            kolon). Kendi içinde yatay kaydırılır; sayfanın gövdesi yatay
+            kaymaz. */}
+        <div className="-mx-2 overflow-x-auto px-2">
+        <div className="mx-auto w-fit rounded-xl border-2 border-slate-200 p-3 sm:p-4">
           <div className="mb-3 flex items-center justify-start text-slate-400">
             <span className="text-[10px] uppercase tracking-wide">Şoför</span>
           </div>
@@ -291,6 +311,7 @@ export default function SeatMap({
               </div>
             ))}
           </div>
+        </div>
         </div>
 
         <div className="mt-4 flex flex-wrap justify-center gap-3 text-xs text-slate-500">
@@ -353,6 +374,39 @@ export default function SeatMap({
             : "Güvenli ödeme • iyzico"}
         </p>
       </aside>
+
+      {/* Mobil işlem şeridi — koltuk seçildiği an ekranın altında sabit durur.
+          Mobilde özet kutusu şemanın ALTINDA kaldığı için müşteri "Sepete
+          Ekle"yi görmek için aşağı kaydırmak zorunda kalıyordu; seçimden sonra
+          düğme artık parmağın altında. (md ve üstünde sağdaki özet kartı var.) */}
+      {selected.length > 0 && (
+        // z-20: şema içeriğinin üstünde ama cinsiyet seçim penceresinin
+        // (z-50) ALTINDA kalır — ikisi de modalın aynı yığın bağlamında.
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.12)] backdrop-blur md:hidden">
+          <div className="mx-auto flex max-w-md items-center gap-3">
+            <div className="min-w-0">
+              <span className="block text-[11px] leading-none text-slate-400">
+                {selected.length} koltuk
+              </span>
+              <p className="truncate text-base font-extrabold text-brand">
+                {formatPrice(total, tour.currency)}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={adding}
+              onClick={addToCart}
+              className="flex-1 rounded-xl bg-accent py-3 text-center text-sm font-bold text-white transition enabled:hover:bg-accent-dark disabled:opacity-50"
+            >
+              {adding
+                ? "Sepete ekleniyor…"
+                : alreadyInCart
+                ? "Devam Et"
+                : "Sepete Ekle"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Cinsiyet seçim penceresi */}
       {picking && (() => {

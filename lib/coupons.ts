@@ -10,6 +10,13 @@ import { prisma } from "@/lib/db";
 import { randomInt } from "node:crypto";
 import { tierForPoints } from "@/lib/loyalty";
 import { POINTS_PER_LIRA, MIN_REDEEM_POINTS } from "@/lib/coupons-limits";
+import {
+  COUPON_BATCH_MAX,
+  normalizeCouponCode,
+  couponCodeError,
+  numberedCouponCode,
+  couponCodeWidth,
+} from "@/lib/coupons-codes";
 
 // Kur ve alt sınır lib/coupons-limits.ts'te (istemci de okuyor).
 export { POINTS_PER_LIRA, MIN_REDEEM_POINTS };
@@ -118,38 +125,156 @@ export async function redeemPointsForCoupon(
   }
 }
 
-// Admin kuponu — puan karşılığı DEĞİL (kampanya, özür, telefonla indirim).
-// userId verilmezse kodu bilen herkes kullanabilir.
-export async function createAdminCoupon(input: {
+// --- Kampanya kuponu üretimi (admin) -------------------------------------
+//
+// Acente "100 adet GBT110 kuponu" gibi bir kampanya açmak istiyor. Kupon kodu
+// UNIQUE ve kupon TEK KULLANIMLIK olduğu için 100 kupon aynı kodu PAYLAŞAMAZ:
+// kod bir kampanya ADI gibi davranır, her kupon numaralandırılır →
+// GBT110-001 … GBT110-100. Tek adet istenirse kod aynen kullanılır (GBT100),
+// böylece "tek kod, tek kupon" kampanyaları da kurulabilir.
+// Kod biçimi ve toplu üretim yardımcıları lib/coupons-codes.ts'te (istemci de
+// okuyor): formdaki önizleme ile burada üretilen kod aynı fonksiyondan gelir.
+export {
+  COUPON_BATCH_MAX,
+  normalizeCouponCode,
+  couponCodeError,
+} from "@/lib/coupons-codes";
+
+// Aynı kampanyaya sonradan kupon eklenebilsin diye numaralandırma var olan
+// en büyük ekten DEVAM eder: 100 adet GBT110 üretildikten sonra 50 adet daha
+// istenirse GBT110-101'den başlar.
+async function nextBatchStart(prefix: string): Promise<number> {
+  const existing = await prisma.coupon.findMany({
+    where: { code: { startsWith: `${prefix}-` } },
+    select: { code: true },
+  });
+  let max = 0;
+  for (const { code } of existing) {
+    const m = code.slice(prefix.length + 1).match(/^(\d+)$/);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return max + 1;
+}
+
+export type BatchResult =
+  | { ok: true; codes: string[] }
+  | { ok: false; error: string };
+
+// Admin kuponu/kuponları — puan karşılığı DEĞİL (kampanya, özür, telefonla
+// indirim). userId verilmezse kodu bilen herkes kullanabilir.
+//
+// code boş bırakılırsa her kupon için rastgele GBT-XXXX-XXXX kodu üretilir
+// (eski davranış). Kod verilirse yukarıdaki numaralandırma kuralı uygulanır.
+export async function createAdminCoupons(input: {
   amount: number;
   note: string;
   userId?: string | null;
   expiresAt?: Date | null;
-}): Promise<CouponResult> {
+  code?: string | null;
+  count?: number;
+}): Promise<BatchResult> {
   const amount = Math.floor(Number(input.amount));
   if (!Number.isFinite(amount) || amount < 1)
     return { ok: false, error: "Kupon tutarı en az 1 ₺ olmalı." };
 
+  const count = Math.floor(Number(input.count ?? 1));
+  if (!Number.isFinite(count) || count < 1)
+    return { ok: false, error: "Kupon adedi en az 1 olmalı." };
+  if (count > COUPON_BATCH_MAX)
+    return {
+      ok: false,
+      error: `Tek seferde en çok ${COUPON_BATCH_MAX} kupon oluşturabilirsiniz.`,
+    };
+
+  // Sahibi olan kupon yalnız sahibine açıktır; bir üyeye 100 adet kupon
+  // vermenin anlamı yok (hepsini o kişi kullanacaktı).
   if (input.userId) {
     const user = await prisma.user.findUnique({
       where: { id: input.userId },
       select: { id: true },
     });
     if (!user) return { ok: false, error: "Üye bulunamadı." };
+    if (count > 1)
+      return {
+        ok: false,
+        error: "Belirli bir üyeye tek kupon verilir. Çok adet için üye seçmeyin.",
+      };
   }
 
-  const coupon = await prisma.coupon.create({
-    data: {
-      code: await uniqueCouponCode(),
+  const rawCode = (input.code ?? "").trim();
+  let codes: string[] = [];
+
+  if (!rawCode) {
+    for (let i = 0; i < count; i++) codes.push(await uniqueCouponCode());
+  } else {
+    const codeErr = couponCodeError(rawCode);
+    if (codeErr) return { ok: false, error: codeErr };
+    const prefix = normalizeCouponCode(rawCode);
+
+    if (count === 1) {
+      const clash = await prisma.coupon.findUnique({
+        where: { code: prefix },
+        select: { id: true },
+      });
+      if (clash)
+        return {
+          ok: false,
+          error: `${prefix} kodu zaten kullanılıyor. Başka bir kod seçin.`,
+        };
+      codes = [prefix];
+    } else {
+      const start = await nextBatchStart(prefix);
+      const width = couponCodeWidth(start + count - 1);
+      codes = Array.from({ length: count }, (_, i) =>
+        numberedCouponCode(prefix, start + i, width)
+      );
+      // Numaralandırma var olanın ardından başlıyor; yine de güvenlik için
+      // çakışma kontrolü yapılır (elle açılmış GBT110-005 gibi bir kayıt).
+      const clashes = await prisma.coupon.findMany({
+        where: { code: { in: codes } },
+        select: { code: true },
+      });
+      if (clashes.length > 0)
+        return {
+          ok: false,
+          error: `${clashes[0].code} kodu zaten kullanılıyor. Başka bir kampanya adı seçin.`,
+        };
+    }
+  }
+
+  const note = input.note.trim();
+  await prisma.coupon.createMany({
+    data: codes.map((code) => ({
+      code,
       amount,
       userId: input.userId ?? null,
       pointsSpent: 0,
       status: "AKTIF",
       createdBy: "ADMIN",
-      note: input.note.trim(),
+      note,
       expiresAt: input.expiresAt ?? null,
-    },
+    })),
   });
+
+  return { ok: true, codes };
+}
+
+// Tek kupon — eski çağrı biçimi (üye detayındaki "kupon ver" formu ve
+// testler). createAdminCoupons'ın ince sarmalayıcısı.
+export async function createAdminCoupon(input: {
+  amount: number;
+  note: string;
+  userId?: string | null;
+  expiresAt?: Date | null;
+  code?: string | null;
+}): Promise<CouponResult> {
+  const res = await createAdminCoupons({ ...input, count: 1 });
+  if (!res.ok) return { ok: false, error: res.error };
+  const coupon = await prisma.coupon.findUnique({
+    where: { code: res.codes[0] },
+    select: { id: true },
+  });
+  if (!coupon) return { ok: false, error: "Kupon oluşturulamadı." };
   return { ok: true, couponId: coupon.id };
 }
 

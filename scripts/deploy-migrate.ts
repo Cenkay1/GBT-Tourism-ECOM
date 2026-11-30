@@ -429,6 +429,31 @@ async function main() {
     console.log("  = BookingTransfer tablosu zaten var");
   }
 
+  // BusDayPlan — araç takvimi hücreleri (özel kiralama, bakım, tutuldu).
+  if (!(await tableExists("BusDayPlan"))) {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE "BusDayPlan" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "busId" TEXT NOT NULL,
+        "date" DATETIME NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'MUSAIT',
+        "note" TEXT NOT NULL DEFAULT '',
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "BusDayPlan_busId_fkey" FOREIGN KEY ("busId")
+          REFERENCES "Bus" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      )`);
+    await prisma.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX "BusDayPlan_busId_date_key" ON "BusDayPlan"("busId", "date")`
+    );
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX "BusDayPlan_date_idx" ON "BusDayPlan"("date")`
+    );
+    console.log("  + BusDayPlan tablosu");
+  } else {
+    console.log("  = BusDayPlan tablosu zaten var");
+  }
+
   console.log("== 2. Kolonlar ==");
   let added = 0;
   const add = async (t: string, c: string, ddl: string) => {

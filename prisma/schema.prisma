@@ -32,6 +32,7 @@ model Bus {
 
   tours      Tour[]
   departures TourDeparture[]
+  dayPlans   BusDayPlan[]
 }
 
 model Tour {
@@ -596,6 +597,32 @@ model Payment {
   updatedAt    DateTime  @updatedAt
 
   @@index([bookingId])
+}
+
+// Araç takvimi hücresi — bir aracın BİR GÜNÜ için ELLE girilen plan.
+//
+// Neden ayrı tablo: takvimdeki doluluk iki kaynaktan geliyor.
+//   • OTOMATİK: o gün o araçla kalkan seferler (TourDeparture) ve onların
+//     satış durumu. Bu zaten veritabanında var, türetiliyor — kopyalanmaz.
+//   • ELLE: acentenin kendi notu — "bu araç 12 Mayıs'ta özel kiralamada",
+//     "bakımda", "tutuldu". Sistemde bir seferi olmayan ama aracı meşgul eden
+//     işler bunlar; takvimin "interaktif doldurulabilir" kısmı burası.
+//
+// date GÜN başlangıcıdır (Europe/Istanbul gününün UTC 00:00 karşılığı);
+// (busId, date) UNIQUE olduğu için bir araç-gün hücresinin tek kaydı olur ve
+// iki görevli aynı hücreyi aynı anda doldurursa son yazan kazanır.
+model BusDayPlan {
+  id        String   @id @default(cuid())
+  busId     String
+  bus       Bus      @relation(fields: [busId], references: [id], onDelete: Cascade)
+  date      DateTime
+  status    String   @default("MUSAIT") // MUSAIT | TUR | KIRALAMA | BAKIM | TUTULDU | DOLU
+  note      String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([busId, date])
+  @@index([date])
 }
 
 // Kayıtlı Excel sütun şablonu. Görevli "otel listesi" gibi bir sütun kümesini

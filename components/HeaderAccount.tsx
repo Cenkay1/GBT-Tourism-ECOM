@@ -26,6 +26,7 @@ export default async function HeaderAccount() {
       name={user.name ?? "Hesabım"}
       points={user.points}
       tier={tierDef(user.tier).label}
+      image={user.image}
     />
   );
 }

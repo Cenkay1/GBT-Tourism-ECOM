@@ -14,21 +14,59 @@ const statusStyle: Record<string, { label: string; cls: string }> = {
   SURE_DOLDU: { label: "Süresi geçti", cls: "bg-slate-100 text-slate-500" },
 };
 
+// Listede gösterilen en çok kayıt. Toplu kampanyalarda (100+ kupon) tüm
+// kuponları basmak sayfayı kullanılamaz hâle getiriyor; arama ile daraltılır.
+const LIST_LIMIT = 200;
+
 // Kuponlar — müşterinin puanını çevirdiği ve adminin kampanya için
 // oluşturduğu indirim kuponları.
-export default async function AdminCoupons() {
+
+export default async function AdminCoupons({
+  searchParams,
+}: {
+  searchParams: Promise<{ ara?: string }>;
+}) {
+  const { ara } = await searchParams;
+  const q = (ara ?? "").trim();
+
+  // Arama: kupon kodu ya da not (kampanya adı). SQLite'ta contains
+  // büyük/küçük harfe duyarlı olduğu için kod BÜYÜK harfle aranıyor.
+  const where = q
+    ? {
+        OR: [
+          { code: { contains: q.toUpperCase() } },
+          { note: { contains: q } },
+        ],
+      }
+    : {};
+
+  const total = await prisma.coupon.count({ where });
   const coupons = await prisma.coupon.findMany({
+    where,
     orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+    take: LIST_LIMIT,
     include: {
       user: { select: { id: true, name: true, email: true } },
       booking: { select: { id: true } },
     },
   });
 
-  const aktif = coupons.filter((c) => c.status === "AKTIF");
-  const aktifTutar = aktif.reduce((t, c) => t + c.amount, 0);
-  const kullanilan = coupons.filter((c) => c.status === "KULLANILDI");
-  const kullanilanTutar = kullanilan.reduce((t, c) => t + c.amount, 0);
+  // Özet kartları TÜM kuponları sayar (arama özeti bozmasın).
+  const [aktifSayi, aktifToplam, kullanilanSayi, kullanilanToplam, genelToplam] =
+    await Promise.all([
+      prisma.coupon.count({ where: { status: "AKTIF" } }),
+      prisma.coupon.aggregate({
+        where: { status: "AKTIF" },
+        _sum: { amount: true },
+      }),
+      prisma.coupon.count({ where: { status: "KULLANILDI" } }),
+      prisma.coupon.aggregate({
+        where: { status: "KULLANILDI" },
+        _sum: { amount: true },
+      }),
+      prisma.coupon.count(),
+    ]);
+
 
   return (
     <div>
@@ -42,14 +80,48 @@ export default async function AdminCoupons() {
       </div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        <Stat label="Kullanılabilir Kupon" value={`${aktif.length} adet`} detail={`${aktifTutar.toLocaleString("tr-TR")} ₺ açık yükümlülük`} />
-        <Stat label="Kullanılmış" value={`${kullanilan.length} adet`} detail={`${kullanilanTutar.toLocaleString("tr-TR")} ₺ indirim verildi`} />
-        <Stat label="Toplam Kupon" value={`${coupons.length} adet`} detail="tüm zamanlar" />
+        <Stat
+          label="Kullanılabilir Kupon"
+          value={`${aktifSayi} adet`}
+          detail={`${(aktifToplam._sum.amount ?? 0).toLocaleString("tr-TR")} ₺ açık yükümlülük`}
+        />
+        <Stat
+          label="Kullanılmış"
+          value={`${kullanilanSayi} adet`}
+          detail={`${(kullanilanToplam._sum.amount ?? 0).toLocaleString("tr-TR")} ₺ indirim verildi`}
+        />
+        <Stat label="Toplam Kupon" value={`${genelToplam} adet`} detail="tüm zamanlar" />
       </div>
 
       <div className="mt-6">
         <CouponForm />
       </div>
+
+      {/* Arama — toplu kampanyalarda (GBT110-001…100) kodu ya da kampanya
+          adını yazarak daraltın. */}
+      <form className="mt-6 flex flex-wrap items-center gap-2">
+        <input
+          name="ara"
+          defaultValue={q}
+          placeholder="Kupon kodu veya kampanya adı ara"
+          className="w-full max-w-sm rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand"
+        />
+        <button className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90">
+          Ara
+        </button>
+        {q && (
+          <a
+            href="/admin/kuponlar"
+            className="text-xs font-medium text-slate-500 hover:text-brand"
+          >
+            Aramayı temizle
+          </a>
+        )}
+        <span className="text-xs text-slate-400">
+          {q ? `${total} sonuç` : `${genelToplam} kupon`}
+          {total > LIST_LIMIT && ` — ilk ${LIST_LIMIT} tanesi listelenir`}
+        </span>
+      </form>
 
       <div className="mt-6 overflow-hidden rounded-2xl bg-white shadow-sm">
         <div className="overflow-x-auto">
@@ -69,8 +141,9 @@ export default async function AdminCoupons() {
               {coupons.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
-                    Henüz kupon yok. Yukarıdaki formla kampanya kuponu
-                    oluşturabilirsiniz.
+                    {q
+                      ? "Aramanızla eşleşen kupon yok."
+                      : "Henüz kupon yok. Yukarıdaki formla kampanya kuponu oluşturabilirsiniz."}
                   </td>
                 </tr>
               ) : (

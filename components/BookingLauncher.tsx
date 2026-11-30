@@ -63,7 +63,7 @@ export default function BookingLauncher({
                 şemasını kaydırırken hangi seferi aldığını görmeye devam etsin
                 ve seçici şemayı aşağı itmesin. */}
             <div className="sticky top-0 z-10 border-b border-slate-200 bg-white sm:rounded-t-2xl">
-              <div className="flex items-center justify-between px-5 py-4">
+              <div className="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-4">
                 <div className="min-w-0">
                   <p className="text-xs text-slate-400">
                     {isSeat ? "Koltuk Seçimi" : "Rezervasyon"}
@@ -89,8 +89,8 @@ export default function BookingLauncher({
               />
             </div>
 
-            {/* İçerik */}
-            <div className="space-y-5 p-5">
+            {/* İçerik — mobilde yan boşluk küçük: koltuk şemasına yer kalsın. */}
+            <div className="space-y-5 p-3 sm:p-5">
               {!departure ? (
                 <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
                   Bu tur için şu anda satışa açık sefer bulunmuyor.

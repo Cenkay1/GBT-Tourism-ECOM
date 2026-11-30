@@ -299,6 +299,58 @@ export function isValidId(value: string, allowPassport: boolean): boolean {
   return false;
 }
 
+// Kimlik alanının hatası — kullanıcıya GÖSTERİLECEK metin, tek kaynak.
+//
+// Neden isValidId'nin yanında ayrı bir fonksiyon: form "geçersiz" demekle
+// yetinmemeli, NEDEN geçersiz olduğunu söylemeli (hane eksik mi, rakam
+// olmayan karakter mi, doğrulama hanesi mi tutmuyor). Aynı metinler hem
+// müşteri formunda hem elden satışta canlı olarak gösteriliyor; sunucu da
+// aynı kuralı (isValidId) yeniden doğruluyor.
+//
+// null döndürmesi "sorun yok" demektir.
+export function idFieldError(value: string, allowPassport: boolean): string | null {
+  const v = value.trim();
+  if (!v) return allowPassport ? "TC Kimlik / Pasaport No zorunlu." : "TC Kimlik No zorunlu.";
+
+  // 11 haneli rakam dizisi her iki durumda da TC olarak doğrulanır.
+  if (/^\d{11}$/.test(v))
+    return isValidTC(v) ? null : "TC Kimlik No geçersiz — haneleri kontrol edin.";
+
+  if (allowPassport) {
+    return /^[A-Za-z0-9]{6,15}$/.test(v)
+      ? null
+      : "Pasaport no 6-15 harf/rakamdan oluşmalı (ya da 11 haneli TC girin).";
+  }
+
+  if (!/^\d+$/.test(v)) return "TC Kimlik No yalnız rakamlardan oluşur (11 hane).";
+  if (v.length !== 11)
+    return `TC Kimlik No 11 hane olmalı — ${v.length} hane girildi.`;
+  return "TC Kimlik No geçersiz — haneleri kontrol edin.";
+}
+
+// Zorunlu ad/soyad alanı hatası (boş ya da tek harf kabul edilmez).
+export function nameFieldError(value: string, labelText: string): string | null {
+  const v = value.trim();
+  if (!v) return `${labelText} zorunlu.`;
+  if (v.length < 2) return `${labelText} en az 2 harf olmalı.`;
+  return null;
+}
+
+// Telefon alanı hatası (TR cep).
+export function phoneFieldError(value: string): string | null {
+  const v = value.trim();
+  if (!v) return "Telefon zorunlu.";
+  return isValidPhone(v) ? null : "Geçerli bir telefon girin: 0(5xx) xxx xx xx";
+}
+
+// E-posta alanı hatası. required=false ise boş bırakılabilir (elden satışta
+// müşterinin e-postası olmayabilir).
+export function emailFieldError(value: string, required = true): string | null {
+  const v = value.trim();
+  if (!v) return required ? "E-posta zorunlu." : null;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? null : "Geçerli bir e-posta girin.";
+}
+
 // --- Telefon doğrulama (TR cep) ---
 export function normalizePhone(value: string): string {
   return value.replace(/\D/g, "");

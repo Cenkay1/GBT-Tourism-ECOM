@@ -25,13 +25,17 @@ export default function Header({
 
   return (
     <header className="sticky top-0 z-40 bg-white shadow-sm">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+      {/* Mobilde dar ekranda (320-375 px) logo + telefon + sepet + hesap +
+          hamburger yan yana sığmıyordu: satır taşıyor ve sayfada yatay
+          kaydırma açılıyordu. Boşluklar ve logo yüksekliği mobilde küçültüldü,
+          öğeler shrink-0 ile sabitlendi. */}
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-1.5 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
         {/* Logo ana sayfanın EN ÜSTÜNE götürür. Sadece href="/" yetmiyor:
             zaten ana sayfadayken Next yönlendirme yapmaz ve sayfa bulunduğu
             kaydırma konumunda kalır. */}
         <Link
           href="/"
-          className="flex items-center"
+          className="flex min-w-0 shrink items-center"
           onClick={() => {
             setOpen(false);
             if (window.location.pathname === "/")
@@ -42,7 +46,7 @@ export default function Header({
           <img
             src="/logo.png"
             alt="Gözdem Burak Turizm"
-            className="h-14 w-auto sm:h-18 md:h-20"
+            className="h-11 w-auto sm:h-16 md:h-20"
           />
         </Link>
 
@@ -55,11 +59,12 @@ export default function Header({
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* Telefon: masaüstünde tam, mobilde sadece ikon */}
           <a
             href={telHref(COMPANY.phones[0])}
-            className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white transition hover:bg-accent-dark"
+            aria-label={COMPANY.phones[0]}
+            className="flex shrink-0 items-center gap-2 rounded-lg bg-accent px-2.5 py-2 text-sm font-semibold text-white transition hover:bg-accent-dark sm:px-3"
           >
             <PhoneIcon width={16} height={16} />
             <span className="hidden sm:inline">{COMPANY.phones[0]}</span>
@@ -77,7 +82,7 @@ export default function Header({
             aria-label="Menü"
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-brand hover:bg-slate-100 md:hidden"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-brand hover:bg-slate-100 sm:h-10 sm:w-10 md:hidden"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               {open ? (

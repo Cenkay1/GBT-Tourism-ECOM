@@ -427,3 +427,137 @@ describe("kuponun rezervasyona uygulanması", () => {
     expect(check.ok).toBe(true);
   });
 });
+
+// --- Toplu kampanya kuponu (adet + istenen kod) ---------------------------
+//
+// Acente "100 adet GBT110 kuponu" istiyor. Kupon kodu UNIQUE ve kupon tek
+// kullanımlık olduğu için kod bir kampanya ADI gibi davranır ve kuponlar
+// numaralandırılır. Bu testler o sözleşmeyi sabitliyor.
+describe("createAdminCoupons", () => {
+  it("istenen kodu tek kuponda aynen kullanır", async () => {
+    const { createAdminCoupons, validateCoupon } = await import("@/lib/coupons");
+    const kod = `GBT100-${Date.now().toString().slice(-6)}`;
+    const res = await createAdminCoupons({ amount: 100, note: "Tek kupon", code: kod });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.codes).toEqual([kod]);
+
+    const v = await validateCoupon(kod, null);
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.amount).toBe(100);
+  });
+
+  it("kodu küçük harf/boşluklu girilse de normalleştirir", async () => {
+    const { createAdminCoupons, validateCoupon } = await import("@/lib/coupons");
+    const ek = Date.now().toString().slice(-6);
+    const res = await createAdminCoupons({
+      amount: 50,
+      note: "",
+      code: ` yeni  yil ${ek} `,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.codes[0]).toBe(`YENI-YIL-${ek}`);
+    // Müşteri küçük harfle girse de doğrulanır.
+    expect((await validateCoupon(`yeni-yil-${ek}`, null)).ok).toBe(true);
+  });
+
+  it("adet verilince numaralandırılmış kuponlar üretir", async () => {
+    const { createAdminCoupons, validateCoupon } = await import("@/lib/coupons");
+    const prefix = `KAMPANYA${Date.now().toString().slice(-6)}`;
+    const res = await createAdminCoupons({
+      amount: 110,
+      note: "Kış kampanyası",
+      code: prefix,
+      count: 5,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.codes).toEqual([
+      `${prefix}-001`,
+      `${prefix}-002`,
+      `${prefix}-003`,
+      `${prefix}-004`,
+      `${prefix}-005`,
+    ]);
+    // Her biri ayrı ayrı kullanılabilir bir kupon.
+    for (const code of res.codes) {
+      const v = await validateCoupon(code, null);
+      expect(v.ok).toBe(true);
+      if (v.ok) expect(v.amount).toBe(110);
+    }
+  });
+
+  it("aynı kampanyaya sonradan eklenen kuponlar numaradan DEVAM eder", async () => {
+    const { createAdminCoupons } = await import("@/lib/coupons");
+    const prefix = `DEVAM${Date.now().toString().slice(-6)}`;
+    const ilk = await createAdminCoupons({ amount: 10, note: "", code: prefix, count: 3 });
+    expect(ilk.ok).toBe(true);
+
+    const ikinci = await createAdminCoupons({
+      amount: 10,
+      note: "",
+      code: prefix,
+      count: 2,
+    });
+    expect(ikinci.ok).toBe(true);
+    if (!ikinci.ok) return;
+    expect(ikinci.codes).toEqual([`${prefix}-004`, `${prefix}-005`]);
+  });
+
+  it("zaten kullanılan kodu reddeder", async () => {
+    const { createAdminCoupons } = await import("@/lib/coupons");
+    const kod = `TEKRAR${Date.now().toString().slice(-6)}`;
+    expect((await createAdminCoupons({ amount: 10, note: "", code: kod })).ok).toBe(true);
+
+    const res = await createAdminCoupons({ amount: 10, note: "", code: kod });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/zaten kullanılıyor/);
+  });
+
+  it("geçersiz karakterli kodu reddeder", async () => {
+    const { createAdminCoupons } = await import("@/lib/coupons");
+    const res = await createAdminCoupons({ amount: 10, note: "", code: "GBT*100" });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/harf, rakam ve tire/);
+  });
+
+  it("üst sınırın üstünde adedi reddeder", async () => {
+    const { createAdminCoupons, COUPON_BATCH_MAX } = await import("@/lib/coupons");
+    const res = await createAdminCoupons({
+      amount: 10,
+      note: "",
+      code: "COKFAZLA",
+      count: COUPON_BATCH_MAX + 1,
+    });
+    expect(res.ok).toBe(false);
+  });
+
+  it("kod verilmezse rastgele kod üretir", async () => {
+    const { createAdminCoupons } = await import("@/lib/coupons");
+    const res = await createAdminCoupons({ amount: 25, note: "", count: 3 });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.codes).toHaveLength(3);
+    expect(new Set(res.codes).size).toBe(3);
+    for (const code of res.codes) expect(code).toMatch(/^GBT-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  });
+
+  it("belirli bir üyeye çok adet kupon vermeyi engeller", async () => {
+    const { createAdminCoupons } = await import("@/lib/coupons");
+    const prisma = await getTestPrisma();
+    const user = await prisma.user.create({
+      data: { email: `cokadet${Date.now()}@example.com`, name: "Test" },
+    });
+    const res = await createAdminCoupons({
+      amount: 10,
+      note: "",
+      userId: user.id,
+      code: "UYEKUPON",
+      count: 5,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/tek kupon/);
+  });
+});

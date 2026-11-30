@@ -12,8 +12,10 @@ import {
   fareBandAgeText,
   passengerFareBand,
   type FareBand,
-  isValidId,
-  isValidPhone,
+  idFieldError,
+  nameFieldError,
+  phoneFieldError,
+  emailFieldError,
   priceBooking,
   passengerBand,
   formatPrice,
@@ -133,7 +135,24 @@ export default function CheckoutForm({
   // Yolcu başına yüklenen kimlik belgesi dosya adı ("" = yok). Çocuk/bebek
   // için zorunlu; yüklenmezse o yolcu tam ücret öder.
   const [docs, setDocs] = useState<string[]>(Array.from({ length: count }, () => ""));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // İletişim alanları da KONTROLLÜ: hata anında (yazarken) görünebilsin.
+  const [contact, setContact] = useState({
+    name: defaults?.contactName ?? "",
+    phone: defaults?.contactPhone ?? "",
+    email: defaults?.contactEmail ?? "",
+  });
+
+  // Hata gösterimi iki koşuldan biriyle açılır:
+  //   • touched[alan]  → müşteri o alana dokunup çıktı (blur) ya da yazdı
+  //   • submitted      → "Ödemeye Geç"e basıldı, tüm eksikler birden görünür
+  // Böylece forma ilk girişte her alan kırmızı olmaz ama yanlış girilen TC
+  // sayfa YENİLENMEDEN, o bloğun içinde anında belli olur.
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitted, setSubmitted] = useState(false);
+
+  const markTouched = (key: string) =>
+    setTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
 
   // Ad / soyad / kimlik no KONTROLLÜ alanlar: kayıtlı kişi seçildiğinde
   // programatik olarak doldurulmaları gerekiyor. (Önceden defaultValue ile
@@ -261,51 +280,58 @@ export default function CheckoutForm({
     "mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-brand";
   const label = "block text-sm font-medium text-slate-600";
 
-  function validate(fd: FormData): boolean {
-    const errs: Record<string, string> = {};
-    for (let i = 0; i < count; i++) {
-      const first = (fd.get(`p_${i}_first`) as string)?.trim() ?? "";
-      const last = (fd.get(`p_${i}_last`) as string)?.trim() ?? "";
-      const id = (fd.get(`p_${i}_id`) as string)?.trim() ?? "";
-      const foreign = nats[i] === "FOREIGN";
-      if (!first) errs[`p_${i}_first`] = "Ad zorunlu.";
-      if (!last) errs[`p_${i}_last`] = "Soyad zorunlu.";
-      if (!id) {
-        errs[`p_${i}_id`] = foreign ? "Pasaport no zorunlu." : "TC Kimlik No zorunlu.";
-      } else if (!isValidId(id, foreign)) {
-        errs[`p_${i}_id`] = foreign
-          ? "Geçerli bir pasaport no girin."
-          : "Geçerli bir TC Kimlik No girin (11 hane).";
-      }
-      if (foreign && !countries[i]) errs[`p_${i}_country`] = "Ülke seçin.";
-      if (!isSeat && !genders[i]) errs[`p_${i}_gender`] = "Cinsiyet seçin.";
-
-    }
-
+  // --- Canlı doğrulama -----------------------------------------------------
+  // Tüm alan hataları TEK yerde, her render'da yeniden hesaplanır. Önceden
+  // yalnız gönderim anında FormData üzerinden kontrol ediliyordu; o yüzden
+  // yanlış bir TC ancak "Ödemeye Geç"e basılınca belli oluyordu.
+  const fieldErrors: Record<string, string> = {};
+  for (let i = 0; i < count; i++) {
+    const foreign = nats[i] === "FOREIGN";
+    const firstErr = nameFieldError(firsts[i] ?? "", "Ad");
+    if (firstErr) fieldErrors[`p_${i}_first`] = firstErr;
+    const lastErr = nameFieldError(lasts[i] ?? "", "Soyad");
+    if (lastErr) fieldErrors[`p_${i}_last`] = lastErr;
+    const idErr = idFieldError(ids[i] ?? "", foreign);
+    if (idErr) fieldErrors[`p_${i}_id`] = idErr;
+    if (foreign && !countries[i]) fieldErrors[`p_${i}_country`] = "Ülke seçin.";
+    if (!isSeat && !genders[i]) fieldErrors[`p_${i}_gender`] = "Cinsiyet seçin.";
     // İndirimli yolcu için kimlik belgesi zorunlu (yaş doğrulama).
-    for (let i = 0; i < count; i++) {
-      if (needsIdDocument(effectiveFare(i)) && !docs[i]) {
-        errs[`p_${i}_doc`] =
-          `${bandLabel(effectiveBand(i))} yolcu için kimlik belgesi yükleyin. ` +
-          `Belge olmadan bu yolcu için indirim uygulanamaz.`;
-      }
+    if (needsIdDocument(effectiveFare(i)) && !docs[i]) {
+      fieldErrors[`p_${i}_doc`] =
+        `${bandLabel(effectiveBand(i))} yolcu için kimlik belgesi yükleyin. ` +
+        `Belge olmadan bu yolcu için indirim uygulanamaz.`;
     }
-
-    if (hasAccommodation) {
-      const rErr = validateRooms(rooms, bands);
-      if (rErr) errs["rooms"] = rErr;
-      else if (roomsTotal(rooms) !== count)
-        errs["rooms"] = `Odalara ${count} kişi yerleştirilmeli (şu an ${roomsTotal(rooms)}).`;
-    }
-    const phone = (fd.get("contactPhone") as string)?.trim() ?? "";
-    if (!isValidPhone(phone)) errs["contactPhone"] = "Geçerli bir telefon girin: 0(5xx) xxx xx xx";
-    if (!((fd.get("contactName") as string)?.trim())) errs["contactName"] = "Ad soyad zorunlu.";
-    const email = (fd.get("contactEmail") as string)?.trim() ?? "";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs["contactEmail"] = "Geçerli bir e-posta girin.";
-
-    setErrors(errs);
-    return Object.keys(errs).length === 0;
   }
+  if (hasAccommodation) {
+    const rErr = validateRooms(rooms, bands);
+    if (rErr) fieldErrors["rooms"] = rErr;
+    else if (roomsTotal(rooms) !== count)
+      fieldErrors["rooms"] = `Odalara ${count} kişi yerleştirilmeli (şu an ${roomsTotal(rooms)}).`;
+  }
+  const nameErr = nameFieldError(contact.name, "Ad soyad");
+  if (nameErr) fieldErrors["contactName"] = nameErr;
+  const phoneErr = phoneFieldError(contact.phone);
+  if (phoneErr) fieldErrors["contactPhone"] = phoneErr;
+  const emailErr = emailFieldError(contact.email);
+  if (emailErr) fieldErrors["contactEmail"] = emailErr;
+
+  // Bir alanın hatası ŞU AN gösterilecek mi?
+  const errorFor = (key: string): string | undefined =>
+    submitted || touched[key] ? fieldErrors[key] : undefined;
+
+  // Yolcu bloğu kırmızıya boyanacak mı: o bloktaki görünür hatalardan biri bile
+  // varsa evet. Müşteri 3 kişilik rezervasyonda hangi kişinin bilgisinin
+  // yanlış olduğunu listeyi okumadan görür.
+  function passengerErrors(i: number): string[] {
+    return ["first", "last", "id", "country", "gender", "doc", "birth"]
+      .map((f) => errorFor(`p_${i}_${f}`))
+      .filter((m): m is string => Boolean(m));
+  }
+
+  // Gönderimde eksik kalan yolcular — formun başındaki özet uyarı için.
+  const invalidPassengers = Array.from({ length: count }, (_, i) => i).filter(
+    (i) => passengerErrors(i).length > 0
+  );
 
   // Fatura hangi yolcu adına kesilecek. Varsayılan ilk yolcu.
   const [faturaYolcu, setFaturaYolcu] = useState(0);
@@ -315,12 +341,15 @@ export default function CheckoutForm({
   const [consentOk, setConsentOk] = useState(false);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    const fd = new FormData(e.currentTarget);
-    if (!validate(fd)) {
+    if (Object.keys(fieldErrors).length > 0) {
       e.preventDefault();
-      // İlk hataya kaydır
-      const first = document.querySelector("[data-error='1']");
-      first?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setSubmitted(true);
+      // İlk hataya kaydır. setSubmitted henüz boyamadığı için bir sonraki
+      // boyamada aranıyor (requestAnimationFrame).
+      requestAnimationFrame(() => {
+        const first = document.querySelector("[data-error='1']");
+        first?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
     }
   }
 
@@ -373,8 +402,33 @@ export default function CheckoutForm({
         <section className="rounded-2xl bg-white p-6 shadow-sm">
           <h2 className="mb-4 font-bold text-brand">Yolcular</h2>
           <div className="space-y-5">
-            {Array.from({ length: count }).map((_, i) => (
-              <div key={i} className="rounded-xl border border-slate-100 p-4">
+            {Array.from({ length: count }).map((_, i) => {
+              const pErrors = passengerErrors(i);
+              const bad = pErrors.length > 0;
+              return (
+              <div
+                key={i}
+                data-passenger-error={bad ? "1" : undefined}
+                className={`rounded-xl border p-4 transition ${
+                  bad
+                    ? "border-red-300 bg-red-50/60 ring-1 ring-red-200"
+                    : "border-slate-100"
+                }`}
+              >
+                {/* Bloğun kendi hata şeridi: hangi kişinin hangi bilgisi
+                    yanlış, sayfa yenilenmeden burada yazar. */}
+                {bad && (
+                  <div className="mb-3 rounded-lg bg-red-100/70 px-3 py-2 text-xs text-red-800">
+                    <p className="font-bold">
+                      {i + 1}. yolcunun bilgilerini kontrol edin
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {pErrors.map((m) => (
+                        <li key={m}>{m}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-sm font-semibold text-slate-700">
                     {i + 1}. Yolcu
@@ -407,9 +461,10 @@ export default function CheckoutForm({
                         <button
                           key={gv}
                           type="button"
-                          onClick={() =>
-                            setGenders((prev) => prev.map((x, idx) => (idx === i ? gv : x)))
-                          }
+                          onClick={() => {
+                            setGenders((prev) => prev.map((x, idx) => (idx === i ? gv : x)));
+                            markTouched(`p_${i}_gender`);
+                          }}
                           className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
                             genders[i] === gv
                               ? gv === "K"
@@ -437,9 +492,9 @@ export default function CheckoutForm({
                   />
                   Fatura bu kişiye kesilsin
                 </label>
-                {!isSeat && errors[`p_${i}_gender`] && (
+                {!isSeat && errorFor(`p_${i}_gender`) && (
                   <p data-error="1" className="mb-2 text-xs text-red-600">
-                    {errors[`p_${i}_gender`]}
+                    {errorFor(`p_${i}_gender`)}
                   </p>
                 )}
 
@@ -487,10 +542,13 @@ export default function CheckoutForm({
                   {nats[i] === "FOREIGN" && (
                     <select
                       value={countries[i]}
-                      onChange={(e) => setCountries((prev) => prev.map((x, idx) => (idx === i ? e.target.value : x)))}
-                      data-error={errors[`p_${i}_country`] ? "1" : undefined}
+                      onChange={(e) => {
+                        setCountries((prev) => prev.map((x, idx) => (idx === i ? e.target.value : x)));
+                        markTouched(`p_${i}_country`);
+                      }}
+                      data-error={errorFor(`p_${i}_country`) ? "1" : undefined}
                       className={`rounded-md border px-2 py-1 text-xs outline-none focus:border-brand ${
-                        errors[`p_${i}_country`] ? "border-red-400" : "border-slate-200"
+                        errorFor(`p_${i}_country`) ? "border-red-400" : "border-slate-200"
                       }`}
                     >
                       <option value="">Ülke seçin</option>
@@ -500,8 +558,8 @@ export default function CheckoutForm({
                     </select>
                   )}
                 </div>
-                {errors[`p_${i}_country`] && (
-                  <p className="mb-2 text-xs text-red-600">{errors[`p_${i}_country`]}</p>
+                {errorFor(`p_${i}_country`) && (
+                  <p className="mb-2 text-xs text-red-600">{errorFor(`p_${i}_country`)}</p>
                 )}
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Field
@@ -509,29 +567,42 @@ export default function CheckoutForm({
                     labelText="Ad *"
                     input={input}
                     label={label}
-                    error={errors[`p_${i}_first`]}
+                    error={errorFor(`p_${i}_first`)}
                     value={firsts[i] ?? ""}
                     onValueChange={(v) => setAt(setFirsts, i, v)}
+                    onTouch={() => markTouched(`p_${i}_first`)}
                   />
                   <Field
                     name={`p_${i}_last`}
                     labelText="Soyad *"
                     input={input}
                     label={label}
-                    error={errors[`p_${i}_last`]}
+                    error={errorFor(`p_${i}_last`)}
                     value={lasts[i] ?? ""}
                     onValueChange={(v) => setAt(setLasts, i, v)}
+                    onTouch={() => markTouched(`p_${i}_last`)}
                   />
                   <Field
                     name={`p_${i}_id`}
                     labelText={nats[i] === "FOREIGN" ? "Pasaport No *" : "TC Kimlik No *"}
                     input={input}
                     label={label}
-                    error={errors[`p_${i}_id`]}
+                    error={errorFor(`p_${i}_id`)}
                     inputMode={nats[i] === "FOREIGN" ? "text" : "numeric"}
                     maxLength={nats[i] === "FOREIGN" ? 15 : 11}
                     value={ids[i] ?? ""}
-                    onValueChange={(v) => setAt(setIds, i, v)}
+                    onValueChange={(v) => {
+                      setAt(setIds, i, v);
+                      // 11 hane dolduğu an sonucu söyle: müşteri alandan
+                      // çıkmayı beklemeden yanlış numarayı görür.
+                      if (v.trim().length >= 11) markTouched(`p_${i}_id`);
+                    }}
+                    onTouch={() => markTouched(`p_${i}_id`)}
+                    hint={
+                      nats[i] === "FOREIGN"
+                        ? "Pasaport no ya da 11 haneli TC"
+                        : "11 hane — girilince anında doğrulanır"
+                    }
                   />
                 </div>
                 <div className="mt-3">
@@ -547,12 +618,12 @@ export default function CheckoutForm({
                       onChange={(e) =>
                         setBirths((prev) => prev.map((x, idx) => (idx === i ? e.target.value : x)))
                       }
-                      data-error={errors[`p_${i}_birth`] ? "1" : undefined}
-                      className={`${input} ${errors[`p_${i}_birth`] ? "border-red-400" : ""}`}
+                      data-error={errorFor(`p_${i}_birth`) ? "1" : undefined}
+                      className={`${input} ${errorFor(`p_${i}_birth`) ? "border-red-400" : ""}`}
                     />
                   </label>
-                  {errors[`p_${i}_birth`] && (
-                    <p className="mt-1 text-xs text-red-600">{errors[`p_${i}_birth`]}</p>
+                  {errorFor(`p_${i}_birth`) && (
+                    <p className="mt-1 text-xs text-red-600">{errorFor(`p_${i}_birth`)}</p>
                   )}
                   {priced.perPassenger[i]?.fareBand === "HALF" && (
                     <p className="mt-1 text-xs font-medium text-accent">
@@ -582,7 +653,7 @@ export default function CheckoutForm({
                       setDocs((prev) => prev.map((x, idx) => (idx === i ? name : x)))
                     }
                     bandLabel={bandLabel(effectiveBand(i))}
-                    error={errors[`p_${i}_doc`]}
+                    error={errorFor(`p_${i}_doc`)}
                   />
                 )}
 
@@ -607,7 +678,8 @@ export default function CheckoutForm({
                   </label>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -628,9 +700,9 @@ export default function CheckoutForm({
               bands={bands}
               className="!p-0 !shadow-none !ring-0"
             />
-            {errors["rooms"] && (
+            {errorFor("rooms") && (
               <p data-error="1" className="mt-3 text-xs font-medium text-red-600">
-                {errors["rooms"]}
+                {errorFor("rooms")}
               </p>
             )}
           </section>
@@ -643,18 +715,39 @@ export default function CheckoutForm({
             Biletiniz ve tur bilgileri bu adrese gönderilecektir.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field name="contactName" labelText="Ad Soyad *" input={input} label={label} error={errors["contactName"]} defaultValue={defaults?.contactName} />
+            <Field
+              name="contactName"
+              labelText="Ad Soyad *"
+              input={input}
+              label={label}
+              error={errorFor("contactName")}
+              value={contact.name}
+              onValueChange={(v) => setContact((c) => ({ ...c, name: v }))}
+              onTouch={() => markTouched("contactName")}
+            />
             <Field
               name="contactPhone"
               labelText="Telefon *"
               input={input}
               label={label}
-              error={errors["contactPhone"]}
+              error={errorFor("contactPhone")}
               placeholder="0(5xx) xxx xx xx"
               inputMode="tel"
-              defaultValue={defaults?.contactPhone}
+              value={contact.phone}
+              onValueChange={(v) => setContact((c) => ({ ...c, phone: v }))}
+              onTouch={() => markTouched("contactPhone")}
             />
-            <Field name="contactEmail" labelText="E-posta *" input={input} label={label} error={errors["contactEmail"]} type="email" defaultValue={defaults?.contactEmail} />
+            <Field
+              name="contactEmail"
+              labelText="E-posta *"
+              input={input}
+              label={label}
+              error={errorFor("contactEmail")}
+              type="email"
+              value={contact.email}
+              onValueChange={(v) => setContact((c) => ({ ...c, email: v }))}
+              onTouch={() => markTouched("contactEmail")}
+            />
           </div>
         </section>
       </div>
@@ -838,6 +931,25 @@ export default function CheckoutForm({
 
         <ConsentCheckboxes onChange={setConsentOk} />
 
+        {/* Eksik/yanlış alan özeti — hangi yolcunun bilgisi hatalı, sayfa
+            yenilenmeden burada ve ilgili bloğun içinde yazar. */}
+        {submitted && Object.keys(fieldErrors).length > 0 && (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
+            <p className="font-bold">Rezervasyon tamamlanamadı</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {invalidPassengers.map((i) => (
+                <li key={i}>
+                  <strong>{i + 1}. Yolcu:</strong> {passengerErrors(i).join(" ")}
+                </li>
+              ))}
+              {errorFor("contactName") && <li>{errorFor("contactName")}</li>}
+              {errorFor("contactPhone") && <li>{errorFor("contactPhone")}</li>}
+              {errorFor("contactEmail") && <li>{errorFor("contactEmail")}</li>}
+              {errorFor("rooms") && <li>{errorFor("rooms")}</li>}
+            </ul>
+          </div>
+        )}
+
         <button
           disabled={Boolean(roomsError) || roomsCountMismatch !== 0 || !consentOk}
           className="mt-4 w-full rounded-xl bg-accent py-3 text-sm font-bold text-white transition enabled:hover:bg-accent-dark disabled:cursor-not-allowed disabled:opacity-50"
@@ -917,6 +1029,8 @@ function Field({
   defaultValue,
   value,
   onValueChange,
+  onTouch,
+  hint,
 }: {
   name: string;
   labelText: string;
@@ -930,6 +1044,9 @@ function Field({
   defaultValue?: string;
   value?: string;
   onValueChange?: (value: string) => void;
+  // Alandan çıkınca (blur) çağrılır: hata o andan sonra gösterilir.
+  onTouch?: () => void;
+  hint?: string;
 }) {
   const controlled = value !== undefined && onValueChange !== undefined;
   return (
@@ -944,10 +1061,21 @@ function Field({
         {...(controlled
           ? { value, onChange: (e) => onValueChange!(e.target.value) }
           : { defaultValue })}
+        onBlur={onTouch}
+        aria-invalid={error ? true : undefined}
         data-error={error ? "1" : undefined}
-        className={`${input} ${error ? "border-red-400" : ""}`}
+        className={`${input} ${
+          error ? "border-red-400 bg-red-50 text-red-900" : ""
+        }`}
       />
-      {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
+      {error ? (
+        <span className="mt-1 flex items-start gap-1 text-xs font-medium text-red-600">
+          <span aria-hidden>⚠</span>
+          {error}
+        </span>
+      ) : (
+        hint && <span className="mt-1 block text-xs text-slate-400">{hint}</span>
+      )}
     </label>
   );
 }

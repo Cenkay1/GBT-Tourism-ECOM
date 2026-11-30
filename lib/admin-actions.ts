@@ -54,7 +54,7 @@ import {
   purgeExpiredTrash,
   type TrashModel,
 } from "@/lib/trash";
-import { createAdminCoupon, adjustUserPoints } from "@/lib/coupons";
+import { createAdminCoupons, adjustUserPoints } from "@/lib/coupons";
 import {
   transferPassenger,
   settleTransferDifference,
@@ -1324,28 +1324,34 @@ export async function createCouponAction(
   const amount = num(fd, "amount");
   const userId = str(fd, "userId") || null;
   const gun = num(fd, "expiresInDays");
+  // Kampanya adı (kod) ve adet. Kod boş bırakılırsa rastgele kod üretilir;
+  // adet 1'den büyükse kod numaralandırılır (GBT110-001…). Bkz. lib/coupons.ts
+  const code = str(fd, "code") || null;
+  const count = Math.max(1, num(fd, "count") || 1);
 
-  const res = await createAdminCoupon({
+  const res = await createAdminCoupons({
     amount,
     note: str(fd, "note"),
     userId,
+    code,
+    count,
     // Gün verilmezse süresiz.
     expiresAt: gun > 0 ? new Date(Date.now() + gun * 86400000) : null,
   });
   if (!res.ok) return { ok: false, error: res.error };
 
-  const coupon = await prisma.coupon.findUnique({
-    where: { id: res.couponId },
-    select: { code: true, amount: true },
-  });
-
   revalidatePath("/admin/kuponlar");
   if (userId) revalidatePath(`/admin/uyeler/${userId}`);
 
-  return {
-    ok: true,
-    message: `Kupon oluşturuldu: ${coupon?.code} (${coupon?.amount} ₺)`,
-  };
+  // Tek kuponda kodu yaz; toplu üretimde ilk-son aralığını göster (100 kodu
+  // mesaja sığdırmanın anlamı yok, liste aşağıda duruyor).
+  const message =
+    res.codes.length === 1
+      ? `Kupon oluşturuldu: ${res.codes[0]} (${amount} ₺)`
+      : `${res.codes.length} adet ${amount} ₺ kupon oluşturuldu: ` +
+        `${res.codes[0]} … ${res.codes[res.codes.length - 1]}`;
+
+  return { ok: true, message };
 }
 
 export async function cancelCouponAction(id: string) {

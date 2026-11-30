@@ -24,6 +24,8 @@ import ChangeSeatForm from "@/components/admin/ChangeSeatForm";
 import InvoiceRetryButton from "@/components/admin/InvoiceRetryButton";
 import CollectionPanel from "@/components/admin/CollectionPanel";
 import TransferPanel from "@/components/admin/TransferPanel";
+import BookingContactForm from "@/components/admin/BookingContactForm";
+import PassengerEditor from "@/components/admin/PassengerEditor";
 import { canTransferBooking, listTransfers } from "@/lib/transfer";
 import {
   UsersIcon,
@@ -126,6 +128,11 @@ export default async function BookingDetail({
     ? `${siteBaseUrl()}${balancePaymentPath(b.balanceToken)}`
     : null;
 
+  // Bilgi düzeltme (ad, soyad, telefon, kimlik no…) yalnız AYAKTA duran
+  // rezervasyonda açıktır — iptal/süresi dolmuş kayıtta düzeltmenin karşılığı
+  // yok. Aynı kural lib/booking-edit.ts'te sunucu tarafında da uygulanıyor.
+  const canEditInfo = b.status === "ODENDI" || b.status === "BEKLIYOR";
+
   const canChangeSeat = b.tour.bookingType === "KOLTUK" &&
     (b.status === "ODENDI" || (b.status === "BEKLIYOR" && (!b.holdExpiresAt || b.holdExpiresAt > new Date())));
   const freeSeats = canChangeSeat ? await prisma.seat.findMany({
@@ -209,6 +216,16 @@ export default async function BookingDetail({
                 value={paymentMethodLabel(b.paymentMethod)}
               />
             </dl>
+
+            {/* Yanlış girilen ad/telefon/e-posta buradan düzeltilir —
+                rezervasyonu iptal edip yeniden açmaya gerek yok. */}
+            <BookingContactForm
+              bookingId={b.id}
+              contactName={b.contactName}
+              contactPhone={b.contactPhone}
+              contactEmail={b.contactEmail}
+              editable={canEditInfo}
+            />
           </section>
 
           {/* Yolcular */}
@@ -278,6 +295,28 @@ export default async function BookingDetail({
               </div>
             )}
           </section>
+
+          {/* Bilgi düzeltme — yolcu kimlik alanları (kayıt silmeden) */}
+          <PassengerEditor
+            editable={canEditInfo}
+            passengers={b.passengers.map((p) => ({
+              id: p.id,
+              firstName: p.firstName,
+              lastName: p.lastName,
+              idNumber: p.idNumber ?? "",
+              gender: (p.gender === "E" || p.gender === "K" ? p.gender : "") as
+                | "E"
+                | "K"
+                | "",
+              // <input type="date"> "YYYY-MM-DD" bekliyor.
+              birthDate: p.birthDate
+                ? p.birthDate.toISOString().slice(0, 10)
+                : "",
+              nationality: p.nationality === "FOREIGN" ? "FOREIGN" : "TC",
+              country: p.country ?? "",
+              seatCode: p.seatCode,
+            }))}
+          />
 
           {/* Devir — yolcu değişimi, başka tura aktarma, fiyat farkı */}
           <TransferPanel

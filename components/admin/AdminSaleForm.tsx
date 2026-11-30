@@ -15,6 +15,10 @@ import {
   passengerFareBand,
   needsIdDocument,
   fareBandLabel,
+  idFieldError,
+  nameFieldError,
+  phoneFieldError,
+  emailFieldError,
   HOLD_MINUTES,
 } from "@/lib/shared";
 
@@ -89,6 +93,18 @@ export default function AdminSaleForm({
   const [rows, setRows] = useState<PassRow[]>(isKoltuk ? [] : [emptyRow()]);
   const [quantity, setQuantity] = useState(isKoltuk ? 0 : 1);
   const [paymentMethod, setPaymentMethod] = useState<"NAKIT" | "HAVALE" | "KREDI_KARTI">("NAKIT");
+  // İletişim alanları KONTROLLÜ: hatayı sayfa yenilenmeden gösterebilmek için.
+  // (Önceden sunucu hata döndürünce ?hata= ile sayfa yeniden yükleniyor ve
+  // girilen bütün bilgiler kayboluyordu.)
+  const [contact, setContact] = useState({
+    name: prefill?.contactName ?? "",
+    phone: prefill?.contactPhone ?? "",
+    email: prefill?.contactEmail ?? "",
+  });
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const markTouched = (key: string) =>
+    setTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   // Rıza teyidi: görevli, müşterinin sözleşmeleri okuduğunu onaylar. Sunucuda
   // ayrıca zorunludur (lib/consent.ts) — kutu tek başına kanıt değil.
   const [consentOk, setConsentOk] = useState(false);
@@ -156,12 +172,77 @@ export default function AdminSaleForm({
     return "bg-emerald-50 text-emerald-700 hover:bg-emerald-100";
   }
 
-  const input =
-    "mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand";
+  // --- Canlı doğrulama -----------------------------------------------------
+  // Elden satışta hatalar ÖNCEDEN sunucuda yakalanıyordu: sunucu `?hata=` ile
+  // geri yönlendiriyor, sayfa yeniden yükleniyor ve girilen bütün yolcu
+  // bilgileri kayboluyordu. Artık kontrol burada yapılıyor: hatalı yolcu
+  // bloğu kırmızıya döner, sebebi bloğun içinde yazar ve sayfa YENİLENMEZ.
+  function rowErrors(r: PassRow): Record<string, string> {
+    const e: Record<string, string> = {};
+    const first = nameFieldError(r.firstName, "Ad");
+    if (first) e.firstName = first;
+    const last = nameFieldError(r.lastName, "Soyad");
+    if (last) e.lastName = last;
+    // Yurt dışı turunda pasaport da kabul edilir (müşteri formuyla aynı kural).
+    const id = idFieldError(r.idNumber, tour.category === "YURT_DISI");
+    if (id) e.idNumber = id;
+    if (!r.gender) e.gender = "Cinsiyet seçin.";
+    return e;
+  }
+
+  const rowErrorList = rows.map(rowErrors);
+
+  // Bir satırın hatası ŞU AN görünür mü: satıra dokunulduysa ya da kaydet'e
+  // basıldıysa. Yeni eklenen koltuk satırı anında kırmızı olmaz.
+  function shownRowError(i: number, field: string): string | undefined {
+    const err = rowErrorList[i]?.[field];
+    if (!err) return undefined;
+    return submitted || touched[`r_${i}_${field}`] ? err : undefined;
+  }
+
+  function shownRowErrors(i: number): string[] {
+    return ["firstName", "lastName", "idNumber", "gender"]
+      .map((f) => shownRowError(i, f))
+      .filter((m): m is string => Boolean(m));
+  }
+
+  const contactErrors: Record<string, string> = {};
+  const cName = nameFieldError(contact.name, "Ad soyad");
+  if (cName) contactErrors.contactName = cName;
+  const cPhone = phoneFieldError(contact.phone);
+  if (cPhone) contactErrors.contactPhone = cPhone;
+  // E-posta normalde isteğe bağlı; kredi kartında iyzico zorunlu tutuyor.
+  const cEmail = emailFieldError(contact.email, paymentMethod === "KREDI_KARTI");
+  if (cEmail) contactErrors.contactEmail = cEmail;
+
+  const shownContactError = (key: string): string | undefined =>
+    submitted || touched[key] ? contactErrors[key] : undefined;
+
+  const hasErrors =
+    count === 0 ||
+    rowErrorList.some((e) => Object.keys(e).length > 0) ||
+    Object.keys(contactErrors).length > 0;
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    if (!hasErrors) return;
+    e.preventDefault();
+    setSubmitted(true);
+    requestAnimationFrame(() => {
+      document
+        .querySelector("[data-error='1']")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+
   const label = "block text-xs font-medium text-slate-500";
+  // Hatalı alanın kutusu: kırmızı kenar + hafif kırmızı zemin.
+  const fieldCls = (err?: string) =>
+    `rounded-lg border px-3 py-2 text-sm outline-none focus:border-brand ${
+      err ? "border-red-400 bg-red-50 text-red-900" : "border-slate-200"
+    }`;
 
   return (
-    <form action={action} className="space-y-6">
+    <form action={action} onSubmit={handleSubmit} className="space-y-6">
       <input type="hidden" name="tourId" value={tour.id} />
       <input type="hidden" name="departureId" value={departureId} />
       <input type="hidden" name="passengers" value={JSON.stringify(rows)} />
@@ -266,34 +347,38 @@ export default function AdminSaleForm({
       <div className="rounded-2xl bg-white p-6 shadow-sm">
         <h2 className="mb-4 font-bold text-brand">İletişim Bilgileri</h2>
         <div className="grid gap-4 sm:grid-cols-3">
-          <label className={label}>
-            Ad Soyad *
-            <input
-              name="contactName"
-              required
-              defaultValue={prefill?.contactName}
-              className={input}
-            />
-          </label>
-          <label className={label}>
-            Telefon *
-            <input
-              name="contactPhone"
-              required
-              defaultValue={prefill?.contactPhone}
-              className={input}
-              placeholder="5xx xxx xx xx"
-            />
-          </label>
-          <label className={label}>
-            E-posta
-            <input
-              name="contactEmail"
-              type="email"
-              defaultValue={prefill?.contactEmail}
-              className={input}
-            />
-          </label>
+          <ContactField
+            name="contactName"
+            labelText="Ad Soyad *"
+            label={label}
+            value={contact.name}
+            onChange={(v) => setContact((c) => ({ ...c, name: v }))}
+            onTouch={() => markTouched("contactName")}
+            error={shownContactError("contactName")}
+          />
+          <ContactField
+            name="contactPhone"
+            labelText="Telefon *"
+            label={label}
+            value={contact.phone}
+            onChange={(v) => setContact((c) => ({ ...c, phone: v }))}
+            onTouch={() => markTouched("contactPhone")}
+            error={shownContactError("contactPhone")}
+            placeholder="5xx xxx xx xx"
+            inputMode="tel"
+          />
+          <ContactField
+            name="contactEmail"
+            labelText={
+              paymentMethod === "KREDI_KARTI" ? "E-posta *" : "E-posta"
+            }
+            label={label}
+            value={contact.email}
+            onChange={(v) => setContact((c) => ({ ...c, email: v }))}
+            onTouch={() => markTouched("contactEmail")}
+            error={shownContactError("contactEmail")}
+            type="email"
+          />
         </div>
       </div>
 
@@ -306,11 +391,29 @@ export default function AdminSaleForm({
           </p>
         ) : (
           <div className="space-y-3">
-            {rows.map((r, i) => (
+            {rows.map((r, i) => {
+              const errs = shownRowErrors(i);
+              const bad = errs.length > 0;
+              const idMax = tour.category === "YURT_DISI" ? 15 : 11;
+              return (
               <div
                 key={r.seatCode ?? i}
-                className="grid gap-2 rounded-xl border border-slate-100 p-3 sm:grid-cols-[auto_1fr_1fr_1fr_auto_auto]"
+                data-error={bad ? "1" : undefined}
+                className={`grid gap-2 rounded-xl border p-3 transition sm:grid-cols-[auto_1fr_1fr_1fr_auto_auto] ${
+                  bad
+                    ? "border-red-300 bg-red-50/60 ring-1 ring-red-200"
+                    : "border-slate-100"
+                }`}
               >
+                {/* Hatalı yolcu bloğunun gerekçesi — sayfa yenilenmeden. */}
+                {bad && (
+                  <div className="rounded-lg bg-red-100/70 px-3 py-2 text-xs text-red-800 sm:col-span-6">
+                    <strong>
+                      {r.seatCode ? `Koltuk ${r.seatCode}` : `${i + 1}. yolcu`}:
+                    </strong>{" "}
+                    {errs.join(" ")}
+                  </div>
+                )}
                 <span className="flex items-center text-xs font-semibold text-slate-400">
                   {r.seatCode ? `Koltuk ${r.seatCode}` : `#${i + 1}`}
                 </span>
@@ -318,24 +421,43 @@ export default function AdminSaleForm({
                   placeholder="Ad"
                   value={r.firstName}
                   onChange={(e) => updateRow(i, { firstName: e.target.value })}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand"
+                  onBlur={() => markTouched(`r_${i}_firstName`)}
+                  aria-invalid={shownRowError(i, "firstName") ? true : undefined}
+                  className={fieldCls(shownRowError(i, "firstName"))}
                 />
                 <input
                   placeholder="Soyad"
                   value={r.lastName}
                   onChange={(e) => updateRow(i, { lastName: e.target.value })}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand"
+                  onBlur={() => markTouched(`r_${i}_lastName`)}
+                  aria-invalid={shownRowError(i, "lastName") ? true : undefined}
+                  className={fieldCls(shownRowError(i, "lastName"))}
                 />
                 <input
                   placeholder={tour.category === "YURT_DISI" ? "TC / Pasaport" : "TC Kimlik No"}
                   value={r.idNumber}
-                  onChange={(e) => updateRow(i, { idNumber: e.target.value })}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand"
+                  inputMode={tour.category === "YURT_DISI" ? "text" : "numeric"}
+                  maxLength={idMax}
+                  onChange={(e) => {
+                    updateRow(i, { idNumber: e.target.value });
+                    // 11 hane dolduğu an sonucu söyle: görevli alandan
+                    // çıkmayı beklemeden yanlış TC'yi görür.
+                    if (e.target.value.trim().length >= 11)
+                      markTouched(`r_${i}_idNumber`);
+                  }}
+                  onBlur={() => markTouched(`r_${i}_idNumber`)}
+                  aria-invalid={shownRowError(i, "idNumber") ? true : undefined}
+                  className={fieldCls(shownRowError(i, "idNumber"))}
                 />
                 <select
                   value={r.gender}
-                  onChange={(e) => updateRow(i, { gender: e.target.value as Gender | "" })}
-                  className="rounded-lg border border-slate-200 px-2 py-2 text-sm outline-none focus:border-brand"
+                  onChange={(e) => {
+                    updateRow(i, { gender: e.target.value as Gender | "" });
+                    markTouched(`r_${i}_gender`);
+                  }}
+                  onBlur={() => markTouched(`r_${i}_gender`)}
+                  aria-invalid={shownRowError(i, "gender") ? true : undefined}
+                  className={`${fieldCls(shownRowError(i, "gender"))} px-2`}
                 >
                   <option value="">Cinsiyet</option>
                   <option value="E">{genderLabel("E")}</option>
@@ -383,7 +505,8 @@ export default function AdminSaleForm({
                   );
                 })()}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -557,6 +680,34 @@ export default function AdminSaleForm({
         </p>
       </div>
 
+      {/* Kaydet'e basıldığında eksik kalanların özeti. Sunucuya hiç gidilmez,
+          dolayısıyla girilen bilgiler kaybolmaz. */}
+      {submitted && hasErrors && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <p className="font-bold">Satış kaydedilemedi — eksik/yanlış bilgi var</p>
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs">
+            {count === 0 && (
+              <li>{isKoltuk ? "Koltuk seçilmedi." : "Kişi sayısı girilmedi."}</li>
+            )}
+            {rows.map((r, i) => {
+              const errs = shownRowErrors(i);
+              if (errs.length === 0) return null;
+              return (
+                <li key={r.seatCode ?? i}>
+                  <strong>
+                    {r.seatCode ? `Koltuk ${r.seatCode}` : `${i + 1}. yolcu`}:
+                  </strong>{" "}
+                  {errs.join(" ")}
+                </li>
+              );
+            })}
+            {Object.entries(contactErrors).map(([k, v]) => (
+              <li key={k}>{v}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="flex gap-3">
         <button
           disabled={count === 0 || !consentOk}
@@ -574,5 +725,53 @@ export default function AdminSaleForm({
         </a>
       </div>
     </form>
+  );
+}
+
+// Elden satış iletişim alanı — hatayı alanın altında, kutuyu kırmızı gösterir.
+function ContactField({
+  name,
+  labelText,
+  label,
+  value,
+  onChange,
+  onTouch,
+  error,
+  placeholder,
+  type = "text",
+  inputMode,
+}: {
+  name: string;
+  labelText: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onTouch: () => void;
+  error?: string;
+  placeholder?: string;
+  type?: string;
+  inputMode?: "text" | "tel" | "email" | "numeric";
+}) {
+  return (
+    <label className={label}>
+      {labelText}
+      <input
+        name={name}
+        type={type}
+        inputMode={inputMode}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onTouch}
+        aria-invalid={error ? true : undefined}
+        data-error={error ? "1" : undefined}
+        className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-brand ${
+          error ? "border-red-400 bg-red-50 text-red-900" : "border-slate-200"
+        }`}
+      />
+      {error && (
+        <span className="mt-1 block text-xs font-medium text-red-600">⚠ {error}</span>
+      )}
+    </label>
   );
 }

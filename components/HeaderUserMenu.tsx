@@ -17,10 +17,14 @@ export default function HeaderUserMenu({
   name,
   points,
   tier,
+  image,
 }: {
   name: string;
   points: number;
   tier: string;
+  // Profil fotoğrafı: Google'dan gelen dış URL ya da üyenin kendi yüklediği
+  // dosya (/api/uploads/...). Yoksa baş harf gösterilir.
+  image?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -50,9 +54,19 @@ export default function HeaderUserMenu({
         aria-expanded={open}
         className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-brand transition hover:bg-slate-50"
       >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand text-xs font-bold text-white">
-          {firstName.charAt(0).toUpperCase()}
-        </span>
+        {image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={image}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="h-6 w-6 shrink-0 rounded-full object-cover"
+          />
+        ) : (
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand text-xs font-bold text-white">
+            {firstName.charAt(0).toUpperCase()}
+          </span>
+        )}
         <span className="hidden max-w-[7rem] truncate sm:inline">{firstName}</span>
         <span className="flex items-center gap-0.5 rounded-md bg-accent/10 px-1.5 py-0.5 text-xs font-bold text-accent">
           <StarIcon width={11} height={11} />
@@ -62,12 +76,23 @@ export default function HeaderUserMenu({
 
       {open && (
         <div className="absolute right-0 z-50 mt-2 w-56 overflow-hidden rounded-xl border border-slate-100 bg-white shadow-lg">
-          <div className="border-b border-slate-100 px-4 py-3">
-            <p className="truncate text-sm font-semibold text-brand">{name}</p>
-            <p className="mt-0.5 flex items-center gap-1 text-xs text-accent">
-              <StarIcon width={12} height={12} />
-              {points.toLocaleString("tr-TR")} puan · {tier}
-            </p>
+          <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
+            {image && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={image}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-10 w-10 shrink-0 rounded-full object-cover"
+              />
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-brand">{name}</p>
+              <p className="mt-0.5 flex items-center gap-1 text-xs text-accent">
+                <StarIcon width={12} height={12} />
+                {points.toLocaleString("tr-TR")} puan · {tier}
+              </p>
+            </div>
           </div>
           <div className="py-1">
             {links.map((l) => {
