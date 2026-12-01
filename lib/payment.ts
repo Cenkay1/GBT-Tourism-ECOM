@@ -38,6 +38,40 @@ export interface StartPaymentInput {
 
 export const IYZICO_CALLBACK_PATH = "/api/odeme/iyzico/callback";
 
+// --- Taksit seçenekleri ---------------------------------------------------
+//
+// iyzico taksit seçeneklerini SATICININ isteğine göre gösterir: ödeme formu
+// açılırken gönderdiğimiz `enabledInstallments` listesinde olmayan bir taksit
+// sayısı, iyzico panelinde açık olsa bile müşteriye GÖRÜNMEZ. Burada uzun süre
+// `[1]` gönderiliyordu — yani "yalnız tek çekim": iyzico tarafı açıkken bile
+// uygulamadan gidildiğinde taksit çıkmamasının sebebi buydu.
+//
+// Hangi taksitlerin gerçekten listeleneceğine yine BANKA ve iyzico karar
+// verir: kartın bankası o taksidi desteklemiyorsa ya da tutar bankanın alt
+// sınırının altındaysa seçenek görünmez. Bizim işimiz izin vermek.
+//
+// Ortam değişkeniyle kısıtlanabilir (örn. IYZICO_INSTALLMENTS="1,3,6"):
+// komisyonu yüksek bulunan vadeler kodu değiştirmeden kapatılabilsin.
+const DEFAULT_INSTALLMENTS = [1, 2, 3, 6, 9, 12];
+
+export function enabledInstallments(): number[] {
+  const raw = process.env.IYZICO_INSTALLMENTS?.trim();
+  if (!raw) return DEFAULT_INSTALLMENTS;
+
+  const parsed = raw
+    .split(",")
+    .map((p) => Number(p.trim()))
+    // iyzico 1-12 arası tam sayı kabul ediyor; bozuk değerler atılır.
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 12);
+
+  // Tek çekim her zaman açık kalmalı: listede yoksa taksitsiz ödemek
+  // isteyen müşteri ödeme yapamaz.
+  const unique = [...new Set([1, ...parsed])].sort((a, b) => a - b);
+  // Yapılandırma tamamen bozuksa varsayılana dön — sessizce "taksit kapalı"
+  // durumuna düşmek bu hatanın ta kendisiydi.
+  return parsed.length === 0 ? DEFAULT_INSTALLMENTS : unique;
+}
+
 // Booking.totalAmount tam TL tutar (kuruş değil) — iyzico ondalıklı string
 // bekliyor: 1500 → "1500.0".
 function toIyzicoPrice(amount: number): string {
@@ -101,7 +135,9 @@ export async function startPayment(
       paidPrice: price,
       currency: input.currency,
       callbackUrl: `${input.baseUrl}${IYZICO_CALLBACK_PATH}`,
-      enabledInstallments: [1], // taksit kapalı — tek çekim
+      // Taksit: izin verdiğimiz vadeler. Bkz. enabledInstallments() —
+      // buraya [1] göndermek taksidi iyzico panelinde açık olsa bile kapatır.
+      enabledInstallments: enabledInstallments(),
       buyer: {
         id: input.bookingId,
         name,

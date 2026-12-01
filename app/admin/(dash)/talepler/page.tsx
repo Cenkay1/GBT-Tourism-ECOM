@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { setInquiryStatus, deleteInquiry } from "@/lib/admin-actions";
 import DeleteButton from "@/components/admin/DeleteButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 import { formatPhone, whatsappNumber } from "@/lib/shared";
 import { COMPANY } from "@/lib/company";
 
@@ -31,11 +32,14 @@ export default async function AdminInquiries() {
         )}
       </div>
 
+      {/* Toplu seçip silme — silinenler Son Silinenler'e gider (25 gün). */}
+      <BulkDeleteForm model="HotelInquiry" itemLabel="talebi" total={inquiries.length}>
       <div className="mt-6 overflow-hidden rounded-2xl bg-white shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
+          <table className="w-full min-w-[760px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-400">
               <tr>
+                <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Tarih</th>
                 <th className="px-4 py-3">Ad Soyad</th>
                 <th className="px-4 py-3">Telefon</th>
@@ -47,7 +51,7 @@ export default async function AdminInquiries() {
             <tbody className="divide-y divide-slate-100">
               {inquiries.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
                     Henüz talep yok. Ana sayfadaki &quot;Tatil &amp; Otel&quot;
                     sekmesinden gelen talepler burada listelenir.
                   </td>
@@ -58,6 +62,9 @@ export default async function AdminInquiries() {
                     key={q.id}
                     className={q.status === "YENI" ? "bg-amber-50/40" : "hover:bg-slate-50"}
                   >
+                    <td className="px-4 py-3">
+                      <BulkCheckbox id={q.id} />
+                    </td>
                     <td className="px-4 py-3 text-slate-500">
                       {q.createdAt.toLocaleString("tr-TR", {
                         timeZone: "Europe/Istanbul",
@@ -142,6 +149,7 @@ export default async function AdminInquiries() {
           </table>
         </div>
       </div>
+      </BulkDeleteForm>
     </div>
   );
 }

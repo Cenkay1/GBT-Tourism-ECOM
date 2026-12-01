@@ -147,7 +147,11 @@ describe("memberDeletionImpact", () => {
 });
 
 describe("deleteMember", () => {
-  it("üyeyi siler, rezervasyonu MİSAFİR rezervasyonuna çevirir", async () => {
+  // DAVRANIŞ DEĞİŞTİ: "sil" artık üyeyi ÇÖP KUTUSUNA taşıyor (Son Silinenler,
+  // 25 gün). Hiçbir satır silinmiyor; üye listelerden düşüyor ve giriş
+  // yapamıyor. Gerçek silme çöp kutusundan kalıcı silmeyle oluyor — aşağıda
+  // ayrıca test ediliyor.
+  it("üyeyi çöp kutusuna taşır, rezervasyonuna DOKUNMAZ", async () => {
     const { createMember, deleteMember } = await import("@/lib/members");
     const email = mail();
     const created = await createMember({ name: "Silinecek", email, phone: "" });
@@ -157,14 +161,21 @@ describe("deleteMember", () => {
     const res = await deleteMember(id);
     expect(res.ok).toBe(true);
 
-    expect(await prisma.user.findUnique({ where: { id } })).toBeNull();
-    // Rezervasyon SİLİNMEZ: yolcu listesi, koltuk ve fatura korunur.
+    // Satır duruyor ama işaretli: filtreli okumalarda görünmez.
+    const row = await prisma.user.findUnique({ where: { id } });
+    expect(row).not.toBeNull();
+    expect(row!.deletedAt).not.toBeNull();
+
+    const { prisma: filtered } = await import("@/lib/db");
+    expect(await filtered.user.findFirst({ where: { id } })).toBeNull();
+
+    // Rezervasyon olduğu gibi kalır — sahibi de hâlâ bağlı (geri yüklenebilsin).
     const b = await prisma.booking.findUnique({ where: { id: bookingId } });
     expect(b).not.toBeNull();
-    expect(b!.userId).toBeNull();
+    expect(b!.userId).toBe(id);
   });
 
-  it("kayıtlı kişileri ve puan defterini siler", async () => {
+  it("çöp kutusundayken kayıtlı kişi ve puan defteri KORUNUR", async () => {
     const { createMember, deleteMember } = await import("@/lib/members");
     const email = mail();
     const created = await createMember({ name: "Kademeli", email, phone: "" });
@@ -177,8 +188,48 @@ describe("deleteMember", () => {
     });
 
     expect((await deleteMember(id)).ok).toBe(true);
+    // Geri yükleme eksiksiz olabilsin diye hiçbiri silinmez.
+    expect(await prisma.savedPassenger.count({ where: { userId: id } })).toBe(1);
+    expect(await prisma.pointsLedger.count({ where: { userId: id } })).toBe(1);
+  });
+
+  it("geri yüklenince üye listelere döner", async () => {
+    const { createMember, deleteMember } = await import("@/lib/members");
+    const { restoreRecord } = await import("@/lib/trash");
+    const created = await createMember({ name: "Geri", email: mail(), phone: "" });
+    const id = created.ok ? created.userId : "";
+
+    await deleteMember(id);
+    expect((await restoreRecord("User", id)).ok).toBe(true);
+
+    const { prisma: filtered } = await import("@/lib/db");
+    expect(await filtered.user.findFirst({ where: { id } })).not.toBeNull();
+  });
+
+  it("kalıcı silme kayıtları gerçekten siler, rezervasyonu misafire çevirir", async () => {
+    const { createMember, deleteMember } = await import("@/lib/members");
+    const { purgeRecord } = await import("@/lib/trash");
+    const created = await createMember({ name: "Kalıcı", email: mail(), phone: "" });
+    const id = created.ok ? created.userId : "";
+    const { bookingId } = await createTestBooking(prisma, { status: "ODENDI", userId: id });
+    await prisma.savedPassenger.create({
+      data: { userId: id, firstName: "A", lastName: "B" },
+    });
+    await prisma.pointsLedger.create({
+      data: { userId: id, delta: 100, reason: "DUZELTME" },
+    });
+
+    await deleteMember(id);
+    expect((await purgeRecord("User", id)).ok).toBe(true);
+
+    expect(await prisma.user.findUnique({ where: { id } })).toBeNull();
+    // Cascade: kayıtlı kişiler ve puan defteri gider.
     expect(await prisma.savedPassenger.count({ where: { userId: id } })).toBe(0);
     expect(await prisma.pointsLedger.count({ where: { userId: id } })).toBe(0);
+    // Rezervasyon SİLİNMEZ, misafir rezervasyonuna döner (SetNull).
+    const b = await prisma.booking.findUnique({ where: { id: bookingId } });
+    expect(b).not.toBeNull();
+    expect(b!.userId).toBeNull();
   });
 
   it("olmayan üyede hata döner", async () => {

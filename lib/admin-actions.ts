@@ -26,7 +26,6 @@ import {
   cancelBookingByAdmin,
   changeBookingSeat,
   ensureBalanceSchedule,
-  deleteBookingRecord,
   releaseOrphanSeats,
 } from "@/lib/booking";
 import {
@@ -52,6 +51,10 @@ import {
   restoreRecord,
   purgeRecord,
   purgeExpiredTrash,
+  softDeleteMany,
+  BULK_MAX,
+  TRASH_MODEL_LABELS,
+  TRASH_RETENTION_DAYS,
   type TrashModel,
 } from "@/lib/trash";
 import { createAdminCoupons, adjustUserPoints } from "@/lib/coupons";
@@ -1189,15 +1192,18 @@ export async function changeBookingSeatAction(_prev: FormState, fd: FormData): P
 
 export async function deleteBooking(id: string) {
   await requireAdmin();
-  // deleteBookingRecord koltukları serbest bırakır ve puanı geri alır.
-  // Düz prisma.booking.delete ikisini de atlıyordu: koltuk "sahipsiz dolu"
-  // kalıp bir daha satılamıyor, puan üyede kalıyordu.
-  const res = await deleteBookingRecord(id);
+  // Rezervasyon artık ÇÖP KUTUSUNA taşınıyor (kalıcı silinmiyor): 25 gün
+  // içinde Son Silinenler'den geri alınabilir. Koltuklar silme ANINDA serbest
+  // bırakılır (lib/trash.ts → releaseBookingResources) — 25 gün boyunca dolu
+  // tutulsaydı o yerler satılamazdı. Kalıcı silme Son Silinenler'den yapılır.
+  const res = await softDeleteRecord("Booking", id);
   if (!res.ok) throw new Error(res.error ?? "Rezervasyon silinemedi.");
   revalidatePath("/admin/rezervasyonlar");
   // Koltuklar boşaldı: tur sayfası ve koltuk tahtası tazelenmeli.
   revalidatePath("/admin/turlar", "layout");
+  revalidatePath("/admin/son-silinenler");
   revalidatePath("/turlar", "layout");
+  revalidatePath("/hesabim", "layout");
   revalidatePath("/");
   redirect("/admin/rezervasyonlar");
 }
@@ -1406,7 +1412,9 @@ export async function restoreTrashAction(_prev: FormState, fd: FormData): Promis
   if (!res.ok) return { ok: false, error: res.error };
 
   revalidateTrashTargets();
-  return { ok: true, message: "Kayıt geri yüklendi." };
+  // Geri yükleme bir uyarı döndürdüyse (ör. koltuğu araya giren bir satışa
+  // gitmiş rezervasyon) görevliye AYNEN gösterilir — sessizce yutulmaz.
+  return { ok: true, message: res.message ?? "Kayıt geri yüklendi." };
 }
 
 export async function purgeTrashAction(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -1430,8 +1438,127 @@ function revalidateTrashTargets() {
   revalidatePath("/admin/afisler");
   revalidatePath("/admin/otobusler");
   revalidatePath("/admin/ozellikler");
+  // Çöp kutusu artık rezervasyon, tahsilat, yedek liste, kupon, yorum, talep
+  // ve üye kayıtlarını da kapsıyor: hepsinin listesi tazelenmeli.
+  revalidatePath("/admin/rezervasyonlar", "layout");
+  revalidatePath("/admin/yedek-liste");
+  revalidatePath("/admin/kuponlar");
+  revalidatePath("/admin/yorumlar");
+  revalidatePath("/admin/talepler");
+  revalidatePath("/admin/uyeler", "layout");
+  revalidatePath("/admin");
   revalidatePath("/turlar", "layout");
+  revalidatePath("/hesabim", "layout");
   revalidatePath("/");
+}
+
+// ---- TOPLU SİLME ----
+//
+// Panelde satırları tek tek silmek yüzlerce kayıtta kullanılamaz hâle
+// geliyordu. Seçilen kayıtlar çöp kutusuna taşınır (kalıcı silinmez):
+// yanlış seçimle 200 kaydı kaybetmek mümkün olmasın, 25 gün geri alınabilsin.
+export async function bulkTrashAction(
+  _prev: FormState,
+  fd: FormData
+): Promise<FormState> {
+  await requireAdmin();
+  const model = str(fd, "model") as TrashModel;
+  const ids = fd.getAll("ids").map((v) => String(v)).filter(Boolean);
+  if (!model) return { ok: false, error: "Kayıt türü belirtilmedi." };
+  if (ids.length === 0) return { ok: false, error: "Hiç kayıt seçilmedi." };
+
+  const res = await softDeleteMany(model, ids);
+  revalidateTrashTargets();
+
+  if (res.done === 0)
+    return {
+      ok: false,
+      error: res.firstError ?? "Seçilen kayıtlar silinemedi.",
+    };
+
+  const label = TRASH_MODEL_LABELS[model] ?? "kayıt";
+  let message = `${res.done} ${label.toLocaleLowerCase("tr")} çöp kutusuna taşındı (${TRASH_RETENTION_DAYS} gün içinde geri alınabilir).`;
+  if (res.failed > 0)
+    message += ` ${res.failed} kayıt atlandı: ${res.firstError ?? "sebep bilinmiyor"}`;
+  return { ok: true, message };
+}
+
+// Çöp kutusunda seçilen kayıtları KALICI sil. Geri alınamaz.
+export async function bulkPurgeAction(
+  _prev: FormState,
+  fd: FormData
+): Promise<FormState> {
+  await requireAdmin();
+  // Çöp kutusu karışık türler içeriyor; her satır "model:id" olarak gelir.
+  const pairs = fd.getAll("ids").map((v) => String(v)).filter(Boolean);
+  if (pairs.length === 0) return { ok: false, error: "Hiç kayıt seçilmedi." };
+
+  let done = 0;
+  let failed = 0;
+  let firstError: string | undefined;
+  for (const pair of pairs.slice(0, BULK_MAX)) {
+    const sep = pair.indexOf(":");
+    if (sep < 0) {
+      failed++;
+      continue;
+    }
+    const model = pair.slice(0, sep) as TrashModel;
+    const id = pair.slice(sep + 1);
+    const res = await purgeRecord(model, id);
+    if (res.ok) done++;
+    else {
+      failed++;
+      firstError ??= res.error;
+    }
+  }
+
+  revalidateTrashTargets();
+  if (done === 0)
+    return { ok: false, error: firstError ?? "Seçilen kayıtlar silinemedi." };
+
+  let message = `${done} kayıt kalıcı olarak silindi.`;
+  if (failed > 0) message += ` ${failed} kayıt atlandı: ${firstError ?? "sebep bilinmiyor"}`;
+  return { ok: true, message };
+}
+
+// Çöp kutusunda seçilen kayıtları geri yükle.
+export async function bulkRestoreAction(
+  _prev: FormState,
+  fd: FormData
+): Promise<FormState> {
+  await requireAdmin();
+  const pairs = fd.getAll("ids").map((v) => String(v)).filter(Boolean);
+  if (pairs.length === 0) return { ok: false, error: "Hiç kayıt seçilmedi." };
+
+  let done = 0;
+  let failed = 0;
+  let firstError: string | undefined;
+  const warnings: string[] = [];
+  for (const pair of pairs.slice(0, BULK_MAX)) {
+    const sep = pair.indexOf(":");
+    if (sep < 0) {
+      failed++;
+      continue;
+    }
+    const res = await restoreRecord(pair.slice(0, sep) as TrashModel, pair.slice(sep + 1));
+    if (res.ok) {
+      done++;
+      if (res.message) warnings.push(res.message);
+    } else {
+      failed++;
+      firstError ??= res.error;
+    }
+  }
+
+  revalidateTrashTargets();
+  if (done === 0)
+    return { ok: false, error: firstError ?? "Seçilen kayıtlar geri yüklenemedi." };
+
+  let message = `${done} kayıt geri yüklendi.`;
+  if (failed > 0) message += ` ${failed} kayıt atlandı: ${firstError ?? "sebep bilinmiyor"}`;
+  // Koltuğu gitmiş rezervasyon gibi durumlar sessizce yutulmaz.
+  if (warnings.length > 0) message += ` ${warnings.join(" ")}`;
+  return { ok: true, message };
 }
 
 // Süresi dolanları temizle — çöp kutusu sayfası açıldığında da çağrılır,
@@ -1463,7 +1590,10 @@ export async function createReview(fd: FormData) {
 
 export async function deleteReview(id: string) {
   await requireAdmin();
-  await prisma.review.delete({ where: { id } });
+  // Çöp kutusuna taşı (kalıcı silme Son Silinenler'den).
+  const res = await softDeleteRecord("Review", id);
+  if (!res.ok) throw new Error(res.error ?? "Yorum silinemedi.");
+  revalidatePath("/admin/son-silinenler");
   revalidatePath("/");
   revalidatePath("/admin/yorumlar");
 }
@@ -1707,6 +1837,8 @@ export async function setInquiryStatus(id: string, status: string) {
 
 export async function deleteInquiry(id: string) {
   await requireAdmin();
-  await prisma.hotelInquiry.delete({ where: { id } });
+  const res = await softDeleteRecord("HotelInquiry", id);
+  if (!res.ok) throw new Error(res.error ?? "Talep silinemedi.");
+  revalidatePath("/admin/son-silinenler");
   revalidatePath("/admin/talepler");
 }

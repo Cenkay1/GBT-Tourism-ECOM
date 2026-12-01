@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { createReview, deleteReview, toggleReview } from "@/lib/admin-actions";
 import DeleteButton from "@/components/admin/DeleteButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 import { COMPANY } from "@/lib/company";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +33,8 @@ export default async function AdminReviews() {
       </p>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
-        {/* Liste */}
+        {/* Liste — toplu seçip silme (Son Silinenler'e gider) */}
+        <BulkDeleteForm model="Review" itemLabel="yorumu" total={reviews.length}>
         <div className="space-y-3">
           {reviews.length === 0 ? (
             <p className="rounded-2xl bg-white p-8 text-center text-slate-400 shadow-sm">
@@ -42,7 +44,10 @@ export default async function AdminReviews() {
             reviews.map((r) => (
               <div key={r.id} className="rounded-2xl bg-white p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                  <span className="pt-0.5">
+                    <BulkCheckbox id={r.id} />
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-slate-800">{r.author}</span>
                       <Stars rating={r.rating} />
@@ -85,6 +90,7 @@ export default async function AdminReviews() {
             ))
           )}
         </div>
+        </BulkDeleteForm>
 
         {/* Ekleme formu */}
         <div className="h-fit rounded-2xl bg-white p-6 shadow-sm">

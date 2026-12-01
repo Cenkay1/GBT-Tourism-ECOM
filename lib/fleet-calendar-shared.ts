@@ -7,70 +7,48 @@
 
 // Takvim hücresinin durumu.
 //
-// MUSAIT dışındakiler aracı MEŞGUL sayar. TUR durumu sistemdeki bir seferden
-// OTOMATİK türetilir (elle seçilmez); diğerleri acentenin elle girdiği
-// planlardır — sistemde bir seferi olmayan ama aracı tutan işler.
-export type FleetStatus =
-  | "MUSAIT"
-  | "TUR"
-  | "KIRALAMA"
-  | "BAKIM"
-  | "TUTULDU"
-  | "DOLU";
+// MUSAIT dışındakiler aracı MEŞGUL sayar. Hepsi ELLE seçilir: takvim
+// sistemdeki turlardan/seferlerden doldurulmaz (bkz. lib/fleet-calendar.ts).
+export type FleetStatus = "MUSAIT" | "DOLU" | "KIRALAMA" | "BAKIM" | "TUTULDU";
 
 export const FLEET_STATUSES: Record<
   FleetStatus,
-  { label: string; short: string; cell: string; dot: string; manual: boolean }
+  { label: string; short: string; cell: string; dot: string }
 > = {
   MUSAIT: {
     label: "Müsait",
     short: "",
     cell: "bg-white hover:bg-slate-50",
     dot: "bg-slate-200",
-    manual: true,
   },
-  TUR: {
-    label: "Turda (sefer kayıtlı)",
-    short: "Tur",
+  DOLU: {
+    label: "Dolu",
+    short: "Dolu",
     cell: "bg-emerald-100 text-emerald-900 hover:bg-emerald-200",
     dot: "bg-emerald-500",
-    // Sefer kaydından türetilir: elle seçilmez.
-    manual: false,
   },
   KIRALAMA: {
     label: "Özel kiralama",
     short: "Kiralama",
     cell: "bg-sky-100 text-sky-900 hover:bg-sky-200",
     dot: "bg-sky-500",
-    manual: true,
   },
   TUTULDU: {
     label: "Tutuldu / opsiyon",
     short: "Tutuldu",
     cell: "bg-amber-100 text-amber-900 hover:bg-amber-200",
     dot: "bg-amber-500",
-    manual: true,
   },
   BAKIM: {
     label: "Bakımda",
     short: "Bakım",
     cell: "bg-slate-300 text-slate-700 hover:bg-slate-400",
     dot: "bg-slate-500",
-    manual: true,
-  },
-  DOLU: {
-    label: "Dolu / satışa kapalı",
-    short: "Dolu",
-    cell: "bg-red-100 text-red-900 hover:bg-red-200",
-    dot: "bg-red-500",
-    manual: true,
   },
 };
 
-// Elle seçilebilen durumlar (hücreye tıklanınca açılan liste).
-export const MANUAL_STATUSES = (
-  Object.keys(FLEET_STATUSES) as FleetStatus[]
-).filter((s) => FLEET_STATUSES[s].manual);
+// Hücreye tıklanınca açılan listede görünen durumlar — hepsi elle seçilebilir.
+export const MANUAL_STATUSES = Object.keys(FLEET_STATUSES) as FleetStatus[];
 
 export function fleetStatusLabel(status: string): string {
   return FLEET_STATUSES[status as FleetStatus]?.label ?? status;

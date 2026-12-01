@@ -123,16 +123,19 @@ export async function memberDeletionImpact(
   };
 }
 
-// Üyeyi kalıcı siler. GERİ ALINAMAZ.
+// Üyeyi ÇÖP KUTUSUNA taşır — 25 gün içinde Son Silinenler'den geri alınabilir.
 //
-// Rezervasyonlar SİLİNMEZ: Booking.userId opsiyonel olduğu için Prisma onu
-// null'a çeker (SetNull) ve rezervasyon misafir rezervasyonuna döner — yolcu
-// listesi, koltuk, tahsilat ve fatura olduğu gibi kalır. Account, Session,
-// PointsLedger ve SavedPassenger şemadaki Cascade tanımıyla silinir, yani puan
-// geçmişi ve kayıtlı kişiler gider.
+// Hiçbir satır silinmez: rezervasyonları, puan geçmişi ve kayıtlı kişileri
+// olduğu gibi kalır. Üye bu süre boyunca GİRİŞ YAPAMAZ ve listelerde
+// görünmez (bkz. auth.ts signIn ve lib/session.ts getCurrentUser).
+//
+// Süre dolunca ya da Son Silinenler'den kalıcı silinince gerçek silme olur:
+// o noktada Booking.userId null'a çekilir (rezervasyon misafir rezervasyonuna
+// döner, yolcu listesi/koltuk/tahsilat/fatura kalır), Account, Session,
+// PointsLedger ve SavedPassenger şemadaki Cascade tanımıyla gider.
 export async function deleteMember(id: string): Promise<MemberResult> {
-  const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
-  if (!user) return { ok: false, error: "Üye bulunamadı." };
-  await prisma.user.delete({ where: { id } });
+  const { softDeleteRecord } = await import("@/lib/trash");
+  const res = await softDeleteRecord("User", id);
+  if (!res.ok) return { ok: false, error: res.error };
   return { ok: true, userId: id };
 }

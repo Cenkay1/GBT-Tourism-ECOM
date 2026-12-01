@@ -437,6 +437,7 @@ async function main() {
         "busId" TEXT NOT NULL,
         "date" DATETIME NOT NULL,
         "status" TEXT NOT NULL DEFAULT 'MUSAIT',
+        "driver" TEXT NOT NULL DEFAULT '',
         "note" TEXT NOT NULL DEFAULT '',
         "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -452,6 +453,52 @@ async function main() {
     console.log("  + BusDayPlan tablosu");
   } else {
     console.log("  = BusDayPlan tablosu zaten var");
+  }
+
+  // Task / TaskNote — görev panosu (yapılacaklar, öncelik, ilerleme notları).
+  if (!(await tableExists("Task"))) {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE "Task" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "description" TEXT NOT NULL DEFAULT '',
+        "status" TEXT NOT NULL DEFAULT 'YAPILACAK',
+        "priority" TEXT NOT NULL DEFAULT 'ORTA',
+        "assignee" TEXT NOT NULL DEFAULT '',
+        "dueDate" DATETIME,
+        "sortOrder" INTEGER NOT NULL DEFAULT 0,
+        "attachments" TEXT NOT NULL DEFAULT '[]',
+        "closedAt" DATETIME,
+        "deletedAt" DATETIME,
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX "Task_status_sortOrder_idx" ON "Task"("status", "sortOrder")`
+    );
+    console.log("  + Task tablosu");
+  } else {
+    console.log("  = Task tablosu zaten var");
+  }
+
+  if (!(await tableExists("TaskNote"))) {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE "TaskNote" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "taskId" TEXT NOT NULL,
+        "body" TEXT NOT NULL DEFAULT '',
+        "attachments" TEXT NOT NULL DEFAULT '[]',
+        "author" TEXT NOT NULL DEFAULT '',
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "TaskNote_taskId_fkey" FOREIGN KEY ("taskId")
+          REFERENCES "Task" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      )`);
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX "TaskNote_taskId_createdAt_idx" ON "TaskNote"("taskId", "createdAt")`
+    );
+    console.log("  + TaskNote tablosu");
+  } else {
+    console.log("  = TaskNote tablosu zaten var");
   }
 
   console.log("== 2. Kolonlar ==");
@@ -472,8 +519,32 @@ async function main() {
   await add("Tour", "balanceDueDays", `"balanceDueDays" INTEGER NOT NULL DEFAULT 5`);
   await add("Tour", "backRowFull", `"backRowFull" BOOLEAN NOT NULL DEFAULT false`);
 
+  // --- Çöp kutusu (Son Silinenler) kolonları ---
+  // Panelden silinen HER ŞEY artık çöp kutusuna gidiyor; bu modellerin
+  // deletedAt kolonu olmak zorunda (bkz. lib/trash.ts TRASH_MODELS ve
+  // lib/db.ts SOFT_DELETE_MODELS — iki liste aynı küme).
+  for (const t of [
+    "Booking",
+    "Collection",
+    "Waitlist",
+    "Coupon",
+    "Review",
+    "HotelInquiry",
+    "User",
+  ]) {
+    if (await tableExists(t)) {
+      await add(t, "deletedAt", `"deletedAt" DATETIME`);
+    }
+  }
+
   // Bus
   await add("Bus", "seatMap", `"seatMap" TEXT`);
+
+  // BusDayPlan — araç takvimi. Tablo zaten varsa (önceki dağıtım) şoför
+  // kolonu sonradan eklenir.
+  if (await tableExists("BusDayPlan")) {
+    await add("BusDayPlan", "driver", `"driver" TEXT NOT NULL DEFAULT ''`);
+  }
 
   // TourPlace
   await add("TourPlace", "boardingTime", `"boardingTime" TEXT`);

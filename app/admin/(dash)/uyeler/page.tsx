@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 import { formatDate } from "@/lib/tours";
 import { tierDef } from "@/lib/loyalty";
 import { UserIcon, CheckCircleIcon, StarIcon } from "@/components/Icons";
@@ -67,11 +68,15 @@ export default async function AdminMembers() {
         />
       </div>
 
+      {/* Toplu seçip silme — silinen üye Son Silinenler'e gider (25 gün),
+          bu süre boyunca giriş yapamaz ama rezervasyonları korunur. */}
+      <BulkDeleteForm model="User" itemLabel="üyeyi" total={users.length}>
       <div className="mt-6 overflow-hidden rounded-2xl bg-white shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] text-sm">
+          <table className="w-full min-w-[860px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-400">
               <tr>
+                <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Üye</th>
                 <th className="px-4 py-3">İletişim</th>
                 <th className="px-4 py-3">Yöntem</th>
@@ -86,7 +91,7 @@ export default async function AdminMembers() {
             <tbody className="divide-y divide-slate-100">
               {users.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
                     Henüz üye kaydı yok. Müşteriler siteden kayıt olduğunda burada listelenir.
                   </td>
                 </tr>
@@ -96,6 +101,9 @@ export default async function AdminMembers() {
                   const tier = tierDef(u.tier);
                   return (
                     <tr key={u.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <BulkCheckbox id={u.id} />
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
                           <p className="font-medium text-slate-800">{u.name ?? "—"}</p>
@@ -176,6 +184,7 @@ export default async function AdminMembers() {
           </table>
         </div>
       </div>
+      </BulkDeleteForm>
     </div>
   );
 }

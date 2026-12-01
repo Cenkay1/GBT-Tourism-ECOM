@@ -7,7 +7,30 @@ const globalForPrisma = globalThis as unknown as {
 
 // Çöp kutusu olan modeller: "silinen" kayıt gerçekten silinmez, deletedAt
 // işaretlenir ve 25 gün sonra kalıcı silinir (bkz. lib/trash.ts).
-const SOFT_DELETE_MODELS = ["Tour", "Banner", "Bus", "Amenity"] as const;
+//
+// Liste lib/trash.ts'teki TRASH_MODELS ile AYNI küme olmalı: burada
+// filtrelenmeyen bir model çöp kutusuna eklenirse kayıt "silindiği" hâlde
+// listelerde görünmeye devam eder.
+//
+// DİKKAT — User: filtre yalnız ÇOKLU okumalara (findMany/findFirst/count/
+// aggregate) uygulanıyor, findUnique'e DEĞİL. Auth.js adapter'ı kullanıcıyı
+// findUnique ile bulduğu için silinmiş üyenin girişi burada KAPANMAZ; o
+// kontrol auth.ts (signIn) ve lib/session.ts (getCurrentUser) içinde ayrıca
+// yapılıyor.
+const SOFT_DELETE_MODELS = [
+  "Tour",
+  "Banner",
+  "Bus",
+  "Amenity",
+  "Booking",
+  "Collection",
+  "Waitlist",
+  "Coupon",
+  "Review",
+  "HotelInquiry",
+  "User",
+  "Task",
+] as const;
 
 function createClient() {
   const url = process.env.DATABASE_URL ?? "file:./dev.db";
@@ -33,10 +56,21 @@ function createClient() {
           }
           // Yalnız OKUMA işlemleri filtrelenir. Yazma işlemleri (update,
           // delete) çöp kutusu akışının kendisi tarafından yönetiliyor.
+          //
+          // findUnique DA listede: başlangıçta dışarıda bırakılmıştı ve bu
+          // gerçek bir açık yarattı — silinen bir kupon validateCoupon
+          // (findUnique) üzerinden hâlâ kullanılabiliyordu, silinen üye
+          // findUnique ile bulunup giriş yapabiliyordu. 88 çağrı noktasına
+          // tek tek koşul eklemek yerine filtre buradan uygulanıyor; Prisma
+          // findUnique'in where'inde benzersiz alanın YANINDA ek koşul kabul
+          // ediyor ("extended where unique"), bu yüzden işlem dönüştürmeye
+          // gerek yok.
           const reads = [
             "findMany",
             "findFirst",
             "findFirstOrThrow",
+            "findUnique",
+            "findUniqueOrThrow",
             "count",
             "aggregate",
           ];

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { formatDate, formatPhone } from "@/lib/shared";
 import { formatDateTime } from "@/lib/tours";
 import WaitlistRow from "@/components/admin/WaitlistRow";
+import BulkDeleteForm from "@/components/admin/BulkDeleteForm";
 import { UsersIcon } from "@/components/Icons";
 
 export const dynamic = "force-dynamic";
@@ -84,6 +85,11 @@ export default async function AdminWaitlist() {
           </p>
         </div>
       ) : (
+        <BulkDeleteForm
+          model="Waitlist"
+          itemLabel="kaydı"
+          total={grouped.reduce((t, g) => t + g.rows.length, 0)}
+        >
         <div className="mt-6 space-y-6">
           {grouped.map((g) => {
             const bekleyen = g.rows
@@ -147,6 +153,7 @@ export default async function AdminWaitlist() {
                       }}
                       tourId={g.rows[0].tourId}
                       otherDepartures={otherDepartures}
+                      selectable
                     />
                   ))}
                 </div>
@@ -154,6 +161,7 @@ export default async function AdminWaitlist() {
             );
           })}
         </div>
+        </BulkDeleteForm>
       )}
     </div>
   );

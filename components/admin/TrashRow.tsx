@@ -7,6 +7,8 @@
 import { useActionState, useState } from "react";
 import { restoreTrashAction, purgeTrashAction } from "@/lib/admin-actions";
 import type { FormState } from "@/lib/form-state";
+import Link from "next/link";
+import { TrashCheckbox } from "@/components/admin/TrashBulkForm";
 
 export interface TrashRowData {
   model: string;
@@ -16,6 +18,8 @@ export interface TrashRowData {
   detail: string;
   deletedAt: string;
   daysLeft: number;
+  // Kaydın geldiği admin listesi ("nereden silindi" bağlantısı).
+  listPath?: string;
 }
 
 export default function TrashRow({ item }: { item: TrashRowData }) {
@@ -36,11 +40,25 @@ export default function TrashRow({ item }: { item: TrashRowData }) {
   return (
     <div className="px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+        {/* Toplu seçim — sayfa TrashBulkForm ile sarılı. */}
+        <span className="pt-0.5">
+          <TrashCheckbox model={item.model} id={item.id} />
+        </span>
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-              {item.modelLabel}
-            </span>
+            {item.listPath ? (
+              <Link
+                href={item.listPath}
+                className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-200"
+                title="Bu kaydın listesine git"
+              >
+                {item.modelLabel}
+              </Link>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                {item.modelLabel}
+              </span>
+            )}
             <p className="truncate font-medium text-slate-800">{item.label}</p>
           </div>
           {item.detail && (

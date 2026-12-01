@@ -3,6 +3,7 @@ import { formatDate } from "@/lib/shared";
 import { POINTS_PER_LIRA } from "@/lib/coupons";
 import CouponForm from "@/components/admin/CouponForm";
 import CouponCancelButton from "@/components/admin/CouponCancelButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 import { GiftIcon } from "@/components/Icons";
 
 export const dynamic = "force-dynamic";
@@ -123,11 +124,15 @@ export default async function AdminCoupons({
         </span>
       </form>
 
+      {/* Toplu seçip silme — 100 adetlik bir kampanyayı tek tek silmek
+          kullanılamaz hâle geliyordu. Silinenler Son Silinenler'e gider. */}
+      <BulkDeleteForm model="Coupon" itemLabel="kuponu" total={coupons.length}>
       <div className="mt-6 overflow-hidden rounded-2xl bg-white shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] text-sm">
+          <table className="w-full min-w-[860px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-400">
               <tr>
+                <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Kod</th>
                 <th className="px-4 py-3">Tutar</th>
                 <th className="px-4 py-3">Sahibi</th>
@@ -140,7 +145,7 @@ export default async function AdminCoupons({
             <tbody className="divide-y divide-slate-100">
               {coupons.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
                     {q
                       ? "Aramanızla eşleşen kupon yok."
                       : "Henüz kupon yok. Yukarıdaki formla kampanya kuponu oluşturabilirsiniz."}
@@ -151,6 +156,9 @@ export default async function AdminCoupons({
                   const st = statusStyle[c.status] ?? statusStyle.IPTAL;
                   return (
                     <tr key={c.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <BulkCheckbox id={c.id} />
+                      </td>
                       <td className="px-4 py-3 font-mono font-semibold text-brand">
                         {c.code}
                       </td>
@@ -211,6 +219,7 @@ export default async function AdminCoupons({
           </table>
         </div>
       </div>
+      </BulkDeleteForm>
     </div>
   );
 }

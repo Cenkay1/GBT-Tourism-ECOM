@@ -75,6 +75,16 @@ export default async function Home() {
             <QuickSearch label="Karadeniz" />
             <QuickSearch label="Balkan" />
           </div>
+
+          {/* Hızlı filtreler — sık sorulan daraltmalar tek tuşla. Hepsi
+              /turlar sayfasının filtrelerine gidiyor (lib/tour-filters.ts). */}
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <QuickFilter href="/turlar?gun=7" label="Bu hafta kalkanlar" />
+            <QuickFilter href="/turlar?konaklama=GUNUBIRLIK" label="Günübirlik" />
+            <QuickFilter href="/turlar?konaklama=KONAKLAMALI" label="Konaklamalı" />
+            <QuickFilter href="/turlar?sirala=UCUZ" label="En ucuz" />
+            <QuickFilter href="/turlar?sirala=TARIH" label="Tarihi yakın" />
+          </div>
         </div>
       </div>
 
@@ -126,6 +136,18 @@ export default async function Home() {
       </div>
       </div>
     </div>
+  );
+}
+
+// Hero altındaki hızlı filtre düğmesi — doldurulmuş bir /turlar bağlantısı.
+function QuickFilter({ href, label }: { href: string; label: string }) {
+  return (
+    <Link
+      href={href}
+      className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25"
+    >
+      {label}
+    </Link>
   );
 }
 

@@ -216,6 +216,11 @@ model Booking {
   // devredilmemiş yolcu kalmadıysa rezervasyonun sahibi de değişir. Zincirleme
   // devirlerde (A→B→C) doğru sonuç vermesi için tarih karşılaştırması şart.
   ownerSince            DateTime?
+  // Çöp kutusu (bkz. Tour.deletedAt ve lib/trash.ts). Silinen rezervasyon
+  // listelerden, cirodan ve kontenjan sayımından düşer ama satırı durur:
+  // 25 gün içinde geri yüklenebilsin. Koltuklar silme ANINDA serbest
+  // bırakılır — başkası alabilsin; geri yüklemede boş olanlar geri alınır.
+  deletedAt             DateTime?
   createdAt             DateTime       @default(now())
 
   passengers  Passenger[]
@@ -249,6 +254,9 @@ model Collection {
   // İlgili iyzico ödeme kaydı. UNIQUE: callback iki kez gelirse aynı para
   // ikinci kez tahsilat olarak yazılmaz (mükerrer tahsilat koruması).
   paymentId String?  @unique
+  // Çöp kutusu. Silinen tahsilat satırı paidAmount toplamına girmez
+  // (lib/db.ts uzantısı aggregate'i de filtreliyor), ama kayıt durur.
+  deletedAt DateTime?
   createdAt DateTime @default(now())
 
   @@index([bookingId])
@@ -311,6 +319,10 @@ model User {
   // ve açık oturumu da düşer (bkz. lib/session.ts), ama rezervasyon geçmişi,
   // puanı ve faturaları OLDUĞU GİBİ kalır. Kalıcı silme ayrı bir işlemdir.
   active         Boolean   @default(true)
+  // Çöp kutusu. Silinen üye giriş YAPAMAZ (bkz. auth.ts ve lib/session.ts —
+  // findUnique uzantı filtresine takılmadığı için bu alan oralarda ayrıca
+  // kontrol edilir) ve listelerde görünmez; rezervasyonları olduğu gibi kalır.
+  deletedAt      DateTime?
   createdAt      DateTime  @default(now())
 
   accounts        Account[]
@@ -355,6 +367,7 @@ model Waitlist {
   bookingId   String? // DONUSTURULDU ise oluşan rezervasyon
   handledAt   DateTime? // işleme alındığı an (dönüşüm ya da iptal)
   handledNote String    @default("") // görevli notu
+  deletedAt   DateTime? // çöp kutusu (bkz. Tour.deletedAt)
   createdAt   DateTime  @default(now())
 
   @@index([departureId, status])
@@ -526,6 +539,7 @@ model Coupon {
   usedAt    DateTime?
   expiresAt DateTime? // boşsa süresiz
   createdBy String    @default("MUSTERI") // MUSTERI | ADMIN
+  deletedAt DateTime? // çöp kutusu (bkz. Tour.deletedAt)
   createdAt DateTime  @default(now())
 
   booking Booking?
@@ -555,6 +569,7 @@ model HotelInquiry {
   note      String   @default("") // müşterinin eklediği serbest not (opsiyonel)
   status    String   @default("YENI") // YENI | ARANDI
   emailSent Boolean  @default(false) // acenteye bildirim e-postası gitti mi
+  deletedAt DateTime? // çöp kutusu (bkz. Tour.deletedAt)
   createdAt DateTime @default(now())
 }
 
@@ -566,6 +581,7 @@ model Review {
   location  String? // örn. "Kapadokya Turu" veya şehir
   active    Boolean  @default(true)
   sortOrder Int      @default(0)
+  deletedAt DateTime? // çöp kutusu (bkz. Tour.deletedAt)
   createdAt DateTime @default(now())
 }
 
@@ -599,14 +615,12 @@ model Payment {
   @@index([bookingId])
 }
 
-// Araç takvimi hücresi — bir aracın BİR GÜNÜ için ELLE girilen plan.
+// Araç takvimi hücresi — bir aracın BİR GÜNÜ için elle girilen plan.
 //
-// Neden ayrı tablo: takvimdeki doluluk iki kaynaktan geliyor.
-//   • OTOMATİK: o gün o araçla kalkan seferler (TourDeparture) ve onların
-//     satış durumu. Bu zaten veritabanında var, türetiliyor — kopyalanmaz.
-//   • ELLE: acentenin kendi notu — "bu araç 12 Mayıs'ta özel kiralamada",
-//     "bakımda", "tutuldu". Sistemde bir seferi olmayan ama aracı meşgul eden
-//     işler bunlar; takvimin "interaktif doldurulabilir" kısmı burası.
+// Takvim YALNIZCA elle doldurulur: sistemdeki turlar/seferler buraya
+// İŞLENMEZ. (Önce otomatik türetiliyordu; acente takvimi kendi iş defteri
+// gibi kullanmak istediği için kaldırıldı — tur bilgisi istenirse note
+// alanına yazılır.)
 //
 // date GÜN başlangıcıdır (Europe/Istanbul gününün UTC 00:00 karşılığı);
 // (busId, date) UNIQUE olduğu için bir araç-gün hücresinin tek kaydı olur ve
@@ -616,13 +630,66 @@ model BusDayPlan {
   busId     String
   bus       Bus      @relation(fields: [busId], references: [id], onDelete: Cascade)
   date      DateTime
-  status    String   @default("MUSAIT") // MUSAIT | TUR | KIRALAMA | BAKIM | TUTULDU | DOLU
+  status    String   @default("MUSAIT") // MUSAIT | DOLU | KIRALAMA | BAKIM | TUTULDU
+  // Şoför adı — aracın o günkü sürücüsü. Ayrı bir alan (note içine
+  // yazılmıyor): takvimde kendi satırında gösteriliyor ve Excel'de kendi
+  // kolonuna düşüyor, böylece "hangi gün kim sürüyor" sorusu okunabiliyor.
+  driver    String   @default("")
   note      String   @default("")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([busId, date])
   @@index([date])
+}
+
+// Görev — acentenin kendi iş takibi (yapılacaklar panosu).
+//
+// Neden veritabanında: görevler panelden girilip günler boyunca ilerletiliyor;
+// birden fazla görevli aynı listeyi görmek zorunda. Durum ve öncelik ayrı
+// alanlar: pano durumlara göre kolonlanıyor, öncelik rengi (kırmızı/sarı/
+// yeşil) satırda görünüyor.
+//
+// İlerleme notları ayrı tabloda (TaskNote): "ne zaman ne yapıldı" bir GEÇMİŞ,
+// tek bir metin alanına yazılsaydı önceki notun üstüne yazılırdı.
+model Task {
+  id          String    @id @default(cuid())
+  title       String
+  description String    @default("")
+  status      String    @default("YAPILACAK") // YAPILACAK | YAPILIYOR | TAMAMLANDI | IPTAL
+  priority    String    @default("ORTA") // YUKSEK (kırmızı) | ORTA (sarı) | DUSUK (yeşil)
+  // Kime ait — serbest metin. Acente küçük, ayrı bir görevli tablosu
+  // kurmanın maliyeti faydasından fazla.
+  assignee    String    @default("")
+  dueDate     DateTime? // son tarih (opsiyonel)
+  // Panoda kolon içi sıra. Aynı durumdaki görevler bununla sıralanır.
+  sortOrder   Int       @default(0)
+  // Göreve eklenen dosyalar: JSON dizi [{name,url,size,type}].
+  // Not bazlı ekler TaskNote.attachments'ta.
+  attachments String    @default("[]")
+  // Durum TAMAMLANDI/IPTAL olduğu an — "ne zaman kapandı" sorusu için.
+  closedAt    DateTime?
+  deletedAt   DateTime? // çöp kutusu (bkz. Tour.deletedAt)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  notes TaskNote[]
+
+  @@index([status, sortOrder])
+}
+
+// Göreve eklenen ilerleme notu. Dosya/görsel ekleri notun kendisine bağlı:
+// "şu belgeyi aldım" notu belgeyle birlikte anlam taşıyor.
+model TaskNote {
+  id          String   @id @default(cuid())
+  taskId      String
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  body        String   @default("")
+  attachments String   @default("[]") // JSON dizi [{name,url,size,type}]
+  author      String   @default("") // notu giren görevlinin e-postası
+  createdAt   DateTime @default(now())
+
+  @@index([taskId, createdAt])
 }
 
 // Kayıtlı Excel sütun şablonu. Görevli "otel listesi" gibi bir sütun kümesini

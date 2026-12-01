@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { deleteBus, toggleBus } from "@/lib/admin-actions";
 import DeleteButton from "@/components/admin/DeleteButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 import { VEHICLES, VehicleType, parseSeatMap, seatMapCodes } from "@/lib/shared";
 import { BusIcon } from "@/components/Icons";
 
@@ -56,6 +57,8 @@ export default async function AdminBuses({
         </div>
       )}
 
+      {/* Toplu seçip silme — silinenler Son Silinenler'e gider (25 gün). */}
+      <BulkDeleteForm model="Bus" itemLabel="otobüsü" total={buses.length}>
       <div className="mt-6 space-y-3">
         {buses.length === 0 ? (
           <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
@@ -77,6 +80,7 @@ export default async function AdminBuses({
                 key={b.id}
                 className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-4 shadow-sm"
               >
+                <BulkCheckbox id={b.id} />
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
                   <BusIcon width={22} height={22} />
                 </span>
@@ -125,6 +129,7 @@ export default async function AdminBuses({
           })
         )}
       </div>
+      </BulkDeleteForm>
     </div>
   );
 }

@@ -25,6 +25,7 @@ export async function setBusDayAction(input: {
   busId: string;
   day: string;
   status: string;
+  driver?: string;
   note: string;
 }): Promise<{ ok: boolean; error?: string }> {
   await requireAdmin();
@@ -45,6 +46,7 @@ export async function setBusRangeAction(
     from: s(fd, "from"),
     to: s(fd, "to"),
     status: s(fd, "status"),
+    driver: s(fd, "driver"),
     note: s(fd, "note"),
   });
   revalidatePath("/admin/arac-takvimi");

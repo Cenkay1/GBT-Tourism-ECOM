@@ -30,8 +30,9 @@ export default function FleetRangeForm({
     <form action={action} className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-black/5">
       <h2 className="font-bold text-brand">Aralığı Toplu Doldur</h2>
       <p className="mt-0.5 text-xs text-slate-400">
-        Örnek: bir aracı 12-18 Mayıs arası “özel kiralama” olarak işaretleyin.
-        Temizlemek için durumu <strong>Müsait</strong> seçip notu boş bırakın.
+        Örnek: bir aracı 12-18 Mayıs arası “özel kiralama” olarak işaretleyip
+        şoförünü yazın. Temizlemek için durumu <strong>Müsait</strong> seçip
+        şoför ve not alanlarını boş bırakın.
       </p>
 
       {state.error && (
@@ -45,7 +46,7 @@ export default function FleetRangeForm({
         </p>
       )}
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <label className={label}>
           Araç
           <select name="busId" required className={field}>
@@ -67,13 +68,17 @@ export default function FleetRangeForm({
         </label>
         <label className={label}>
           Durum
-          <select name="status" defaultValue="KIRALAMA" className={field}>
+          <select name="status" defaultValue="DOLU" className={field}>
             {MANUAL_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {FLEET_STATUSES[s].label}
               </option>
             ))}
           </select>
+        </label>
+        <label className={label}>
+          Şoför
+          <input name="driver" maxLength={200} placeholder="Şoför adı" className={field} />
         </label>
         <label className={label}>
           Not

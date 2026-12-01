@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { createBanner, deleteBanner, toggleBanner } from "@/lib/admin-actions";
 import { getTourOptions } from "@/lib/tours";
 import DeleteButton from "@/components/admin/DeleteButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 import BannerForm from "@/components/admin/BannerForm";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +22,8 @@ export default async function AdminBanners() {
       </p>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
-        {/* Liste */}
+        {/* Liste — toplu seçip silme için forma sarıldı (Son Silinenler'e gider) */}
+        <BulkDeleteForm model="Banner" itemLabel="afişi" total={banners.length}>
         <div className="space-y-4">
           {banners.length === 0 ? (
             <p className="rounded-2xl bg-white p-8 text-center text-slate-400 shadow-sm">
@@ -33,6 +35,9 @@ export default async function AdminBanners() {
                 key={b.id}
                 className="flex flex-col gap-4 rounded-2xl bg-white p-4 shadow-sm sm:flex-row sm:items-center"
               >
+                <span className="shrink-0 self-start sm:self-center">
+                  <BulkCheckbox id={b.id} />
+                </span>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={b.image}
@@ -82,6 +87,7 @@ export default async function AdminBanners() {
             ))
           )}
         </div>
+        </BulkDeleteForm>
 
         {/* Ekleme formu */}
         <div className="h-fit rounded-2xl bg-white p-6 shadow-sm">

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import TourCard from "@/components/TourCard";
+import TourFilterBar from "@/components/TourFilterBar";
 import { getPublishedTours, Category } from "@/lib/tours";
+import { resolveTourFilters, filterTours, tourQuery } from "@/lib/tour-filters";
 import { SearchIcon } from "@/components/Icons";
 
 export const dynamic = "force-dynamic";
@@ -8,14 +10,30 @@ export const dynamic = "force-dynamic";
 export default async function ToursPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; kategori?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    kategori?: string;
+    sirala?: string;
+    konaklama?: string;
+    gun?: string;
+    enaz?: string;
+    encok?: string;
+  }>;
 }) {
-  const { q, kategori } = await searchParams;
+  const params = await searchParams;
+  const { q, kategori } = params;
 
-  const filtered = await getPublishedTours({
+  const all = await getPublishedTours({
     category: kategori as Category | undefined,
     q,
   });
+
+  // Tarih/fiyat/konaklama filtreleri ve sıralama bellekte uygulanıyor —
+  // kurallar lib/tour-filters.ts'te (testli). Kategori ve metin aramasını
+  // getPublishedTours hâlâ kendisi yapıyor.
+  const tourFilters = resolveTourFilters(params);
+  const filtered = filterTours(all, tourFilters);
+  const extra = { q, kategori };
 
   const tabs: { label: string; value?: string }[] = [
     { label: "Tümü", value: undefined },
@@ -29,11 +47,22 @@ export default async function ToursPage({
       <p className="mt-1 text-slate-500">
         {q ? `"${q}" için ` : ""}
         {filtered.length} tur bulundu
+        {filtered.length !== all.length && ` (${all.length} tur içinden)`}
       </p>
 
       {/* Arama kutusu */}
       <form action="/turlar" className="mt-5 flex max-w-xl gap-2">
         {kategori && <input type="hidden" name="kategori" value={kategori} />}
+        {/* Arama yapmak seçili filtreleri sıfırlamasın. */}
+        {tourFilters.sort !== "TARIH" && (
+          <input type="hidden" name="sirala" value={tourFilters.sort} />
+        )}
+        {tourFilters.stay && (
+          <input type="hidden" name="konaklama" value={tourFilters.stay} />
+        )}
+        {tourFilters.withinDays && (
+          <input type="hidden" name="gun" value={String(tourFilters.withinDays)} />
+        )}
         <div className="relative flex-1">
           <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
             <SearchIcon width={18} height={18} />
@@ -50,7 +79,11 @@ export default async function ToursPage({
         </button>
         {q && (
           <Link
-            href={`/turlar${kategori ? `?kategori=${kategori}` : ""}`}
+            href={`/turlar${
+              tourQuery(tourFilters, { kategori })
+                ? `?${tourQuery(tourFilters, { kategori })}`
+                : ""
+            }`}
             className="flex items-center rounded-xl px-3 text-sm font-medium text-slate-500 hover:text-brand"
           >
             Temizle
@@ -61,10 +94,10 @@ export default async function ToursPage({
       <div className="mt-5 flex flex-wrap gap-2">
         {tabs.map((tab) => {
           const active = (kategori ?? undefined) === tab.value;
-          const params = new URLSearchParams();
-          if (tab.value) params.set("kategori", tab.value);
-          if (q) params.set("q", q);
-          const href = `/turlar${params.toString() ? `?${params}` : ""}`;
+          // Kategori değiştirmek seçili filtreleri (sıralama, konaklama,
+          // fiyat) sıfırlamasın: tourQuery hepsini taşıyor.
+          const query = tourQuery(tourFilters, { q, kategori: tab.value });
+          const href = `/turlar${query ? `?${query}` : ""}`;
           return (
             <Link
               key={tab.label}
@@ -79,9 +112,17 @@ export default async function ToursPage({
         })}
       </div>
 
+      <TourFilterBar
+        filters={tourFilters}
+        base="/turlar"
+        extra={extra}
+        count={filtered.length}
+      />
+
       {filtered.length === 0 ? (
         <p className="mt-12 text-center text-slate-500">
-          Aradığınız kriterlere uygun tur bulunamadı.
+          Aradığınız kriterlere uygun tur bulunamadı. Filtreleri gevşetip
+          tekrar deneyin.
         </p>
       ) : (
         <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

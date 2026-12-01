@@ -1,11 +1,10 @@
-// Araç takvimi — doluluğun iki kaynağı (sefer kaydı + elle plan) ve dönem
-// hesapları.
+// Araç takvimi — elle girilen plan hücreleri ve dönem hesapları.
 //
 // Kritik beklentiler:
-//   • Çok günlü tur ARADAKİ günleri de doldurur (araç gerçekten meşgul).
-//   • Elle girilen plan sefer kaydının ÜSTÜNE yazar ama sefer bilgisi
-//     hücrede görünmeye devam eder (çelişki görevliye gösterilsin).
-//   • "Turda" durumu elle yazılamaz.
+//   • Takvim YALNIZ elle doldurulur: sistemdeki turlar/seferler hücreleri
+//     DOLDURMAZ (acente takvimi kendi iş defteri gibi kullanıyor).
+//   • Şoför kendi alanında tutulur ve "müsait" bir günde bile korunur.
+//   • MUSAIT + boş şoför + boş not = hücre silinir.
 import { describe, it, expect, beforeAll } from "vitest";
 import type { PrismaClient } from "@/lib/generated/prisma/client";
 import { getTestPrisma } from "./helpers/db";
@@ -162,109 +161,47 @@ describe("dönem", () => {
 });
 
 describe("getFleetCalendar", () => {
-  it("tek günlük tur yalnız o günü doldurur", async () => {
+  it("araçları listeler, sistemdeki turlar hücreleri DOLDURMAZ", async () => {
     const bus = await arac();
+    // O gün o araçla kalkan bir sefer var ama takvim bunu işlemez.
     await tur({ busId: bus.id, departure: "2031-05-12" });
-
-    const cal = await getFleetCalendar(AY);
-    const cells = cal.cells[bus.id] ?? {};
-    expect(cells["2031-05-12"]?.status).toBe("TUR");
-    expect(cells["2031-05-12"]?.trips[0].position).toBe("TEK_GUN");
-    expect(cells["2031-05-11"]).toBeUndefined();
-    expect(cells["2031-05-13"]).toBeUndefined();
-  });
-
-  it("çok günlü tur aradaki günleri de doldurur", async () => {
-    const bus = await arac();
     await tur({ busId: bus.id, departure: "2031-05-05", ret: "2031-05-08" });
 
     const cal = await getFleetCalendar(AY);
-    const cells = cal.cells[bus.id] ?? {};
-    for (const gun of ["2031-05-05", "2031-05-06", "2031-05-07", "2031-05-08"]) {
-      expect(cells[gun]?.status).toBe("TUR");
-    }
-    expect(cells["2031-05-05"]?.trips[0].position).toBe("KALKIS");
-    expect(cells["2031-05-06"]?.trips[0].position).toBe("ARADA");
-    expect(cells["2031-05-08"]?.trips[0].position).toBe("DONUS");
-    expect(cells["2031-05-09"]).toBeUndefined();
+    expect(cal.buses.map((b) => b.id)).toContain(bus.id);
+    expect(cal.cells[bus.id]).toBeUndefined();
   });
 
-  it("aya SARKAN turun yalnız aya düşen günlerini gösterir", async () => {
+  it("araç koltuk sayısını ve pasif durumunu bildirir", async () => {
+    const bus = await arac(); // OTOBUS, 2+2, 11 sıra → 44 koltuk
+    const cal = await getFleetCalendar(AY);
+    const row = cal.buses.find((b) => b.id === bus.id)!;
+    expect(row.seatCount).toBe(44);
+    expect(row.active).toBe(true);
+    expect(row.plate).toBe(bus.plate);
+  });
+
+  it("dönem dışındaki plan hücrelerini getirmez", async () => {
     const bus = await arac();
-    // 28 Nisan - 3 Mayıs: Mayıs ızgarasında 1-3 Mayıs görünmeli.
-    await tur({ busId: bus.id, departure: "2031-04-28", ret: "2031-05-03" });
-
-    const cal = await getFleetCalendar(AY);
-    const cells = cal.cells[bus.id] ?? {};
-    expect(cells["2031-05-01"]?.status).toBe("TUR");
-    expect(cells["2031-05-03"]?.status).toBe("TUR");
-    expect(cells["2031-05-04"]).toBeUndefined();
-    // Nisan günleri bu ızgaranın dışında.
-    expect(cells["2031-04-28"]).toBeUndefined();
-  });
-
-  it("aracı olmayan sefer takvimi doldurmaz", async () => {
-    const bus = await arac();
-    const t = await prisma.tour.create({
-      data: {
-        slug: `aracsiz-${Date.now()}`,
-        title: "Araçsız Tur",
-        destination: "Test",
-        category: "YURT_ICI",
-        bookingType: "KONTENJAN",
-        departureDate: new Date("2031-05-20T06:00:00.000Z"),
-        departureLocation: "Test",
-        price: 500,
-        coverImage: "",
-      },
+    await setBusDayPlan({
+      busId: bus.id,
+      day: "2031-06-10",
+      status: "BAKIM",
+      note: "",
     });
-    await prisma.tourDeparture.create({
-      data: { tourId: t.id, departureDate: t.departureDate, status: "AKTIF" },
-    });
-
-    const cal = await getFleetCalendar(AY);
-    expect(cal.cells[bus.id]?.["2031-05-20"]).toBeUndefined();
-  });
-
-  it("sefere özel araç, turun varsayılan aracını EZER", async () => {
-    const varsayilan = await arac();
-    const ozel = await arac();
-    const t = await prisma.tour.create({
-      data: {
-        slug: `ozel-arac-${Date.now()}`,
-        title: "Araç Değişikliği",
-        destination: "Test",
-        category: "YURT_ICI",
-        bookingType: "KOLTUK",
-        departureDate: new Date("2031-05-22T06:00:00.000Z"),
-        departureLocation: "Test",
-        price: 1000,
-        coverImage: "",
-        busId: varsayilan.id,
-      },
-    });
-    await prisma.tourDeparture.create({
-      data: {
-        tourId: t.id,
-        departureDate: t.departureDate,
-        busId: ozel.id, // sefer başka araçla çıkıyor
-        status: "AKTIF",
-      },
-    });
-
-    const cal = await getFleetCalendar(AY);
-    expect(cal.cells[ozel.id]?.["2031-05-22"]?.status).toBe("TUR");
-    expect(cal.cells[varsayilan.id]?.["2031-05-22"]).toBeUndefined();
+    const cal = await getFleetCalendar(AY); // Mayıs
+    expect(cal.cells[bus.id]?.["2031-06-10"]).toBeUndefined();
   });
 });
 
 describe("setBusDayPlan", () => {
-  it("elle plan yazar ve takvimde görünür", async () => {
+  it("durum, şoför ve notu yazar; takvimde görünür", async () => {
     const bus = await arac();
     const res = await setBusDayPlan({
       busId: bus.id,
       day: "2031-05-15",
       status: "KIRALAMA",
+      driver: "Ahmet Yılmaz",
       note: "Düğün konvoyu",
     });
     expect(res.ok).toBe(true);
@@ -272,8 +209,38 @@ describe("setBusDayPlan", () => {
     const cal = await getFleetCalendar(AY);
     const cell = cal.cells[bus.id]?.["2031-05-15"];
     expect(cell?.status).toBe("KIRALAMA");
+    expect(cell?.driver).toBe("Ahmet Yılmaz");
     expect(cell?.note).toBe("Düğün konvoyu");
-    expect(cell?.manual).toBe(true);
+  });
+
+  it("şoför yazılmışsa MUSAIT hücre KORUNUR (şoför de bir bilgidir)", async () => {
+    const bus = await arac();
+    await setBusDayPlan({
+      busId: bus.id,
+      day: "2031-05-21",
+      status: "MUSAIT",
+      driver: "Mehmet Demir",
+      note: "",
+    });
+    const cal = await getFleetCalendar(AY);
+    const cell = cal.cells[bus.id]?.["2031-05-21"];
+    expect(cell?.status).toBe("MUSAIT");
+    expect(cell?.driver).toBe("Mehmet Demir");
+  });
+
+  it("şoför ve not kırpılır, uzun değer kesilir", async () => {
+    const bus = await arac();
+    await setBusDayPlan({
+      busId: bus.id,
+      day: "2031-05-23",
+      status: "DOLU",
+      driver: "  Ali  ",
+      note: "x".repeat(300),
+    });
+    const cal = await getFleetCalendar(AY);
+    const cell = cal.cells[bus.id]?.["2031-05-23"];
+    expect(cell?.driver).toBe("Ali");
+    expect(cell?.note).toHaveLength(200);
   });
 
   it("aynı hücreyi yeniden yazar (mükerrer kayıt açmaz)", async () => {
@@ -291,12 +258,18 @@ describe("setBusDayPlan", () => {
     expect(kayitlar[0].status).toBe("TUTULDU");
   });
 
-  it("MUSAIT + boş not hücreyi TEMİZLER", async () => {
+  it("MUSAIT + boş şoför + boş not hücreyi TEMİZLER", async () => {
     const bus = await arac();
     await setBusDayPlan({ busId: bus.id, day: "2031-05-17", status: "BAKIM", note: "x" });
     expect(await prisma.busDayPlan.count({ where: { busId: bus.id } })).toBe(1);
 
-    await setBusDayPlan({ busId: bus.id, day: "2031-05-17", status: "MUSAIT", note: "" });
+    await setBusDayPlan({
+      busId: bus.id,
+      day: "2031-05-17",
+      status: "MUSAIT",
+      driver: "",
+      note: "",
+    });
     expect(await prisma.busDayPlan.count({ where: { busId: bus.id } })).toBe(0);
   });
 
@@ -310,35 +283,6 @@ describe("setBusDayPlan", () => {
     });
     const cal = await getFleetCalendar(AY);
     expect(cal.cells[bus.id]?.["2031-05-18"]?.note).toMatch(/Şoför izinli/);
-  });
-
-  it("elle plan sefer durumunun üstüne yazar ama sefer bilgisi KALIR", async () => {
-    const bus = await arac();
-    await tur({ busId: bus.id, departure: "2031-05-25", title: "Kapadokya" });
-    await setBusDayPlan({
-      busId: bus.id,
-      day: "2031-05-25",
-      status: "BAKIM",
-      note: "Arıza çıktı",
-    });
-
-    const cal = await getFleetCalendar(AY);
-    const cell = cal.cells[bus.id]?.["2031-05-25"];
-    expect(cell?.status).toBe("BAKIM");
-    // Çelişki görünür kalmalı: o gün kayıtlı bir sefer de var.
-    expect(cell?.trips.map((t) => t.title)).toContain("Kapadokya");
-  });
-
-  it("TUR durumunu elle yazmayı reddeder", async () => {
-    const bus = await arac();
-    const res = await setBusDayPlan({
-      busId: bus.id,
-      day: "2031-05-19",
-      status: "TUR",
-      note: "",
-    });
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toMatch(/sefer kaydından/);
   });
 
   it("geçersiz tarih ve durumu reddeder", async () => {
@@ -357,20 +301,23 @@ describe("setBusDayPlan", () => {
     expect(res.ok).toBe(false);
   });
 
-  it("elle seçilebilir durumlar arasında TUR yoktur", () => {
+  it("durum listesinde sefer kaynaklı bir değer yoktur", () => {
+    // Takvim turlardan beslenmediği için "TUR" diye bir durum da yok.
     expect(MANUAL_STATUSES).not.toContain("TUR");
     expect(MANUAL_STATUSES).toContain("KIRALAMA");
+    expect(MANUAL_STATUSES).toContain("MUSAIT");
   });
 });
 
 describe("setBusDayRange", () => {
-  it("aralığın tüm günlerini doldurur", async () => {
+  it("aralığın tüm günlerini doldurur (şoför dahil)", async () => {
     const bus = await arac();
     const res = await setBusDayRange({
       busId: bus.id,
       from: "2031-05-10",
       to: "2031-05-14",
       status: "KIRALAMA",
+      driver: "Hasan Kaya",
       note: "Okul gezisi",
     });
     expect(res.ok).toBe(true);
@@ -379,6 +326,7 @@ describe("setBusDayRange", () => {
     const cal = await getFleetCalendar(AY);
     for (const gun of ["2031-05-10", "2031-05-11", "2031-05-12", "2031-05-13", "2031-05-14"]) {
       expect(cal.cells[bus.id]?.[gun]?.status).toBe("KIRALAMA");
+      expect(cal.cells[bus.id]?.[gun]?.driver).toBe("Hasan Kaya");
     }
     expect(cal.cells[bus.id]?.["2031-05-15"]).toBeUndefined();
   });

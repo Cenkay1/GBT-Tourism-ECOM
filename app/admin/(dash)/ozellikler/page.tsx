@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { createAmenity, deleteAmenity, toggleAmenity } from "@/lib/admin-actions";
 import DeleteButton from "@/components/admin/DeleteButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,8 @@ export default async function AdminAmenities() {
       </p>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
-        {/* Liste */}
+        {/* Liste — toplu seçip silme için forma sarıldı (Son Silinenler'e gider) */}
+        <BulkDeleteForm model="Amenity" itemLabel="özelliği" total={amenities.length}>
         <div className="space-y-3">
           {amenities.length === 0 ? (
             <p className="rounded-2xl bg-white p-8 text-center text-slate-400 shadow-sm">
@@ -35,6 +37,7 @@ export default async function AdminAmenities() {
                 key={a.id}
                 className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm"
               >
+                <BulkCheckbox id={a.id} />
                 <span className="text-2xl">{a.icon || "✓"}</span>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-slate-800">{a.name}</p>
@@ -74,6 +77,7 @@ export default async function AdminAmenities() {
             ))
           )}
         </div>
+        </BulkDeleteForm>
 
         {/* Ekleme formu */}
         <div className="h-fit rounded-2xl bg-white p-6 shadow-sm">

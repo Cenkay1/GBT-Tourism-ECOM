@@ -14,6 +14,7 @@ import {
   ClockIcon,
   GiftIcon,
   CalendarIcon,
+  CheckCircleIcon,
 } from "@/components/Icons";
 
 const items = [
@@ -25,6 +26,7 @@ const items = [
   { href: "/admin/afisler", label: "Afişler", Icon: ImageIcon },
   { href: "/admin/rezervasyonlar", label: "Rezervasyonlar", Icon: TicketIcon },
   { href: "/admin/talepler", label: "Talepler", Icon: HeadsetIcon },
+  { href: "/admin/gorevler", label: "Görevler", Icon: CheckCircleIcon },
   { href: "/admin/yedek-liste", label: "Yedek Liste", Icon: UsersIcon },
   { href: "/admin/uyeler", label: "Üyeler", Icon: UserIcon },
   { href: "/admin/kuponlar", label: "Kuponlar", Icon: GiftIcon },

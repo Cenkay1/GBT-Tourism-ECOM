@@ -39,13 +39,13 @@ export default async function FleetCalendarPage({
     daysInMonth(period.year, period.month)
   ).padStart(2, "0")}`;
 
-  // Dönem özeti: kaç araç-gün dolu, kaçı elle girilmiş.
+  // Dönem özeti: kaç araç-gün dolu, kaç hücrede şoför yazılı.
   let doluHucre = 0;
-  let elleHucre = 0;
+  let soforluHucre = 0;
   for (const perBus of Object.values(calendar.cells)) {
     for (const cell of Object.values(perBus)) {
       if (cell.status !== "MUSAIT") doluHucre++;
-      if (cell.manual) elleHucre++;
+      if (cell.driver) soforluHucre++;
     }
   }
   const toplamHucre = calendar.buses.length * calendar.days.length;
@@ -58,9 +58,10 @@ export default async function FleetCalendarPage({
         <div>
           <h1 className="text-2xl font-bold text-brand">Araç Takvimi</h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-500">
-            Yatayda araçlarınız, dikeyde tarihler. Sistemde kayıtlı seferler
-            kendiliğinden işaretlenir; özel kiralama, bakım ve tutulan günleri
-            hücreye tıklayıp siz doldurursunuz. Excel olarak da indirebilirsiniz.
+            Yatayda araçlarınız, dikeyde tarihler. Hücreye tıklayıp durumu
+            (dolu, özel kiralama, bakım, tutuldu), <strong>şoförü</strong> ve
+            notu siz girersiniz — turlar buraya otomatik işlenmez. Excel olarak
+            da indirebilirsiniz.
           </p>
         </div>
         <a
@@ -166,9 +167,9 @@ export default async function FleetCalendarPage({
           }
         />
         <Stat
-          label="Elle Girilen"
-          value={`${elleHucre}`}
-          detail="kiralama / bakım / tutuldu"
+          label="Şoför Atanmış"
+          value={`${soforluHucre}`}
+          detail="araç-gün"
         />
       </div>
 

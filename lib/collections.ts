@@ -178,7 +178,13 @@ export async function deleteCollection(
         "Bu tahsilat iyzico ödemesiyle eşlenmiş; defterden silinemez. Parayı geri vermek için iade işlemini kullanın.",
     };
 
-  await prisma.collection.delete({ where: { id } });
+  // Çöp kutusuna taşı (kalıcı silme Son Silinenler'den). deletedAt dolu satır
+  // lib/db.ts uzantısıyla TÜM okumalardan düşüyor — aggregate dahil, yani
+  // aşağıdaki yeniden hesap satırı saymaz.
+  await prisma.collection.update({
+    where: { id },
+    data: { deletedAt: new Date() },
+  });
   await syncPaidAmount(row.bookingId);
   return { ok: true, bookingId: row.bookingId };
 }

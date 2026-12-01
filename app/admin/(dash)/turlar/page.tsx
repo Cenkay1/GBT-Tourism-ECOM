@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { formatPrice, formatDateTime, categoryLabel, Category } from "@/lib/tours";
 import { deleteTour } from "@/lib/admin-actions";
 import DeleteButton from "@/components/admin/DeleteButton";
+import BulkDeleteForm, { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 
 export const dynamic = "force-dynamic";
 
@@ -73,11 +74,15 @@ export default async function AdminTours({
         </p>
       )}
 
+      {/* Toplu seçim: satırları tek tek silmek yüzlerce kayıtta kullanılamaz
+          hâle geliyordu. Silinenler Son Silinenler'e gider (25 gün). */}
+      <BulkDeleteForm model="Tour" itemLabel="turu" total={tours.length}>
       <div className="mt-6 overflow-hidden rounded-2xl bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-400">
               <tr>
+                <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Tur</th>
                 <th className="px-4 py-3">Kategori</th>
                 <th className="px-4 py-3">Tarih</th>
@@ -90,7 +95,7 @@ export default async function AdminTours({
             <tbody className="divide-y divide-slate-100">
               {tours.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
                     {archivedView
                       ? "Arşivde tur yok."
                       : "Satışa açık tur yok. “Yeni Tur” ile başlayın veya arşivdeki bir tura yeni sefer ekleyin."}
@@ -99,6 +104,9 @@ export default async function AdminTours({
               ) : (
                 tours.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3">
+                      <BulkCheckbox id={t.id} />
+                    </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-800">{t.title}</p>
                       <p className="text-xs text-slate-400">{t.destination}</p>
@@ -175,6 +183,7 @@ export default async function AdminTours({
           </table>
         </div>
       </div>
+      </BulkDeleteForm>
     </div>
   );
 }

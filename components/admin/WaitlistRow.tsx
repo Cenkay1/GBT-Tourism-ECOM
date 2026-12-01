@@ -15,6 +15,7 @@ import {
   cancelWaitlistAction,
 } from "@/lib/admin-actions";
 import type { FormState } from "@/lib/form-state";
+import { BulkCheckbox } from "@/components/admin/BulkDeleteForm";
 
 export interface WaitlistRowData {
   id: string;
@@ -40,11 +41,15 @@ export default function WaitlistRow({
   row,
   tourId,
   otherDepartures,
+  // Toplu seçim kutusu — sayfa BulkDeleteForm ile sardığı için satır
+  // kendi kutusunu basıyor (bkz. components/admin/BulkDeleteForm.tsx).
+  selectable = false,
 }: {
   row: WaitlistRowData;
   // Elden satış sayfası turu ID ile açıyor (getTourById), slug ile değil.
   tourId: string;
   otherDepartures: { id: string; label: string }[];
+  selectable?: boolean;
 }) {
   const [panel, setPanel] = useState<"none" | "convert" | "move" | "cancel">("none");
   const [convertState, convertAction, converting] = useActionState<FormState, FormData>(
@@ -81,7 +86,12 @@ export default function WaitlistRow({
   return (
     <div className="px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+        {selectable && (
+          <span className="pt-0.5">
+            <BulkCheckbox id={row.id} />
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
           <p className="font-medium text-slate-800">
             {row.contactName}
             <span className="ml-2 text-xs font-semibold text-slate-500">

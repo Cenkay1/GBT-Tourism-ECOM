@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import crypto from "node:crypto";
 import {
   buildAuthorization,
@@ -201,5 +201,53 @@ describe("trimPriceZeros — sayı girdi", () => {
     expect(() => trimPriceZeros(1 as unknown as string)).not.toThrow();
     expect(trimPriceZeros(1 as unknown as string)).toBe("1");
     expect(trimPriceZeros(10.5 as unknown as string)).toBe("10.5");
+  });
+});
+
+// --- Taksit seçenekleri ---------------------------------------------------
+//
+// Bu liste ödeme formu açılırken iyzico'ya gidiyor ve taksidin müşteriye
+// GÖRÜNÜP görünmemesini belirliyor: kodda uzun süre `[1]` sabitiydi, yani
+// iyzico panelinde taksit açık olsa bile uygulamadan tek çekim çıkıyordu.
+describe("enabledInstallments", () => {
+  const onceki = process.env.IYZICO_INSTALLMENTS;
+
+  afterEach(() => {
+    if (onceki === undefined) delete process.env.IYZICO_INSTALLMENTS;
+    else process.env.IYZICO_INSTALLMENTS = onceki;
+  });
+
+  it("varsayılanda taksit AÇIK (yalnız tek çekim değil)", async () => {
+    delete process.env.IYZICO_INSTALLMENTS;
+    const { enabledInstallments } = await import("@/lib/payment");
+    const list = enabledInstallments();
+    expect(list).toContain(1);
+    expect(list.length).toBeGreaterThan(1);
+    expect(list).toContain(6);
+  });
+
+  it("ortam değişkeniyle kısıtlanabilir", async () => {
+    process.env.IYZICO_INSTALLMENTS = "3,6";
+    const { enabledInstallments } = await import("@/lib/payment");
+    // Tek çekim her zaman kalır: yoksa taksitsiz ödeyen müşteri ödeyemez.
+    expect(enabledInstallments()).toEqual([1, 3, 6]);
+  });
+
+  it("bozuk ve sınır dışı değerleri ayıklar", async () => {
+    process.env.IYZICO_INSTALLMENTS = "abc, 0, 3, 99, -2, 12";
+    const { enabledInstallments } = await import("@/lib/payment");
+    expect(enabledInstallments()).toEqual([1, 3, 12]);
+  });
+
+  it("tamamen bozuk yapılandırmada varsayılana döner (taksidi kapatmaz)", async () => {
+    process.env.IYZICO_INSTALLMENTS = "abc, xyz";
+    const { enabledInstallments } = await import("@/lib/payment");
+    expect(enabledInstallments().length).toBeGreaterThan(1);
+  });
+
+  it("boş değer varsayılan sayılır", async () => {
+    process.env.IYZICO_INSTALLMENTS = "   ";
+    const { enabledInstallments } = await import("@/lib/payment");
+    expect(enabledInstallments().length).toBeGreaterThan(1);
   });
 });

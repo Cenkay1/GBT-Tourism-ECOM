@@ -2,14 +2,12 @@
 
 // Araç takvimi ızgarası — yatayda ARAÇLAR, dikeyde TARİHLER.
 //
-// Hücreye tıklanınca küçük bir düzenleyici açılır: durum seçilir, not
-// yazılır, kaydedilir. Durum kaydedildiği an hücre rengi değişir
-// (iyimser güncelleme) — görevli 31 hücreyi doldururken her tıklamada
-// sayfanın yenilenmesini beklemesin.
+// Hücreye tıklanınca küçük bir düzenleyici açılır: durum seçilir, şoför ve
+// not yazılır, kaydedilir. Kaydedilen hücre sunucu yanıtı beklenmeden boyanır
+// (iyimser güncelleme) — görevli bir ayın 31 hücresini doldururken her
+// tıklamada sayfanın yenilenmesini beklemesin.
 //
-// Sefer kaydından gelen doluluk (TUR) hücrede tur adıyla görünür ve elle
-// DEĞİŞTİRİLEMEZ; üzerine "bakımda" gibi bir plan yazılırsa renk ona döner
-// ama tur bilgisi hücrede kalır — çelişkiyi görevli görmeli.
+// Takvim yalnız ELLE doldurulur; sistemdeki turlar buraya işlenmez.
 import { useMemo, useOptimistic, useState, useTransition } from "react";
 import { setBusDayAction } from "@/lib/fleet-calendar-actions";
 import {
@@ -30,15 +28,11 @@ export interface GridBus {
 
 export interface GridCell {
   status: FleetStatus;
+  driver: string;
   note: string;
-  manual: boolean;
-  trips: { title: string; position: string; tourId: string }[];
 }
 
-interface Edit {
-  busId: string;
-  day: string;
-}
+const EMPTY: GridCell = { status: "MUSAIT", driver: "", note: "" };
 
 export default function FleetGrid({
   buses,
@@ -51,27 +45,20 @@ export default function FleetGrid({
   cells: Record<string, Record<string, GridCell>>;
   today: string;
 }) {
-  const [edit, setEdit] = useState<Edit | null>(null);
+  const [edit, setEdit] = useState<{ busId: string; day: string } | null>(null);
   const [error, setError] = useState("");
   const [, startTransition] = useTransition();
 
-  // İyimser durum: kaydedilen hücre sunucu yanıtı beklenmeden boyanır.
-  // Anahtar "busId|day".
+  // İyimser durum — anahtar "busId|day".
   const [patches, addPatch] = useOptimistic<
-    Record<string, { status: FleetStatus; note: string }>,
-    { key: string; status: FleetStatus; note: string }
-  >({}, (prev, next) => ({ ...prev, [next.key]: { status: next.status, note: next.note } }));
+    Record<string, GridCell>,
+    { key: string; cell: GridCell }
+  >({}, (prev, next) => ({ ...prev, [next.key]: next.cell }));
 
-  const cellOf = (busId: string, day: string): GridCell => {
-    const base = cells[busId]?.[day];
-    const patch = patches[`${busId}|${day}`];
-    const fallback: GridCell = { status: "MUSAIT", note: "", manual: false, trips: [] };
-    const current = base ?? fallback;
-    if (!patch) return current;
-    return { ...current, status: patch.status, note: patch.note, manual: patch.status !== "MUSAIT" || Boolean(patch.note) };
-  };
+  const cellOf = (busId: string, day: string): GridCell =>
+    patches[`${busId}|${day}`] ?? cells[busId]?.[day] ?? EMPTY;
 
-  // Araç başına dolu gün sayısı — başlıkta özet.
+  // Araç başına dolu gün sayısı — kolon başlığında özet.
   const busyCount = useMemo(() => {
     const out: Record<string, number> = {};
     for (const bus of buses) {
@@ -80,12 +67,12 @@ export default function FleetGrid({
     return out;
   }, [buses, days, cells, patches]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function save(busId: string, day: string, status: FleetStatus, note: string) {
+  function save(busId: string, day: string, cell: GridCell) {
     setError("");
     setEdit(null);
     startTransition(async () => {
-      addPatch({ key: `${busId}|${day}`, status, note });
-      const res = await setBusDayAction({ busId, day, status, note });
+      addPatch({ key: `${busId}|${day}`, cell });
+      const res = await setBusDayAction({ busId, day, ...cell });
       if (!res.ok) setError(res.error ?? "Kaydedilemedi.");
     });
   }
@@ -119,7 +106,7 @@ export default function FleetGrid({
               {buses.map((bus) => (
                 <th
                   key={bus.id}
-                  className="sticky top-0 z-20 min-w-[7.5rem] border-b border-r border-slate-200 bg-slate-50 px-2 py-2 text-center"
+                  className="sticky top-0 z-20 min-w-[8rem] border-b border-r border-slate-200 bg-slate-50 px-2 py-2 text-center"
                 >
                   <span className="block truncate text-xs font-bold text-brand">
                     {bus.plate}
@@ -157,13 +144,13 @@ export default function FleetGrid({
                   {buses.map((bus) => {
                     const cell = cellOf(bus.id, day);
                     const def = FLEET_STATUSES[cell.status];
-                    const open =
-                      edit?.busId === bus.id && edit?.day === day;
+                    const open = edit?.busId === bus.id && edit?.day === day;
+                    const filled = cell.status !== "MUSAIT";
                     return (
                       <td
                         key={bus.id}
                         className={`relative border-b border-r border-slate-200 p-0 ${
-                          weekend && cell.status === "MUSAIT" ? "bg-slate-50" : ""
+                          weekend && !filled ? "bg-slate-50" : ""
                         }`}
                       >
                         <button
@@ -173,19 +160,24 @@ export default function FleetGrid({
                           className={`h-full min-h-[2.25rem] w-full px-1.5 py-1 text-left text-[11px] leading-tight transition ${def.cell}`}
                         >
                           <span className="flex items-center gap-1">
-                            {cell.manual && (
+                            {filled && (
                               <span
                                 aria-hidden
                                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${def.dot}`}
                               />
                             )}
-                            <span className="truncate font-semibold">
-                              {def.short}
-                            </span>
+                            <span className="truncate font-semibold">{def.short}</span>
                           </span>
-                          {(cell.trips[0] || cell.note) && (
-                            <span className="block truncate text-[10px] opacity-80">
-                              {cell.trips[0]?.title ?? cell.note}
+                          {/* Şoför ve not: hücrede okunur kalsın diye şoför
+                              öne alınır (takvimin asıl sorusu "kim sürüyor"). */}
+                          {cell.driver && (
+                            <span className="block truncate text-[10px] font-medium opacity-90">
+                              🚍 {cell.driver}
+                            </span>
+                          )}
+                          {cell.note && (
+                            <span className="block truncate text-[10px] opacity-70">
+                              {cell.note}
                             </span>
                           )}
                         </button>
@@ -195,7 +187,7 @@ export default function FleetGrid({
                             cell={cell}
                             busLabel={`${bus.plate} · ${dayLabel(day)}`}
                             onClose={() => setEdit(null)}
-                            onSave={(status, note) => save(bus.id, day, status, note)}
+                            onSave={(next) => save(bus.id, day, next)}
                           />
                         )}
                       </td>
@@ -210,9 +202,11 @@ export default function FleetGrid({
 
       {/* Renk anahtarı */}
       <div className="flex flex-wrap gap-3 text-xs text-slate-500">
-        {(Object.keys(FLEET_STATUSES) as FleetStatus[]).map((s) => (
+        {MANUAL_STATUSES.map((s) => (
           <span key={s} className="flex items-center gap-1.5">
-            <span className={`h-4 w-4 rounded border border-slate-200 ${FLEET_STATUSES[s].cell}`} />
+            <span
+              className={`h-4 w-4 rounded border border-slate-200 ${FLEET_STATUSES[s].cell}`}
+            />
             {FLEET_STATUSES[s].label}
           </span>
         ))}
@@ -223,19 +217,12 @@ export default function FleetGrid({
 
 function cellTitle(cell: GridCell): string {
   const parts = [FLEET_STATUSES[cell.status].label];
-  for (const t of cell.trips) parts.push(`Sefer: ${t.title} (${tripWord(t.position)})`);
+  if (cell.driver) parts.push(`Şoför: ${cell.driver}`);
   if (cell.note) parts.push(`Not: ${cell.note}`);
   return parts.join(" — ");
 }
 
-function tripWord(position: string): string {
-  if (position === "KALKIS") return "kalkış günü";
-  if (position === "DONUS") return "dönüş günü";
-  if (position === "ARADA") return "turda";
-  return "tek günlük";
-}
-
-// Hücre düzenleyici — durum listesi + not.
+// Hücre düzenleyici — durum listesi + şoför + not.
 function CellEditor({
   cell,
   busLabel,
@@ -245,40 +232,28 @@ function CellEditor({
   cell: GridCell;
   busLabel: string;
   onClose: () => void;
-  onSave: (status: FleetStatus, note: string) => void;
+  onSave: (cell: GridCell) => void;
 }) {
+  const [driver, setDriver] = useState(cell.driver);
   const [note, setNote] = useState(cell.note);
+  const field =
+    "mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs outline-none focus:border-brand";
 
   return (
     <>
       {/* Dışa tıklayınca kapat */}
-      <span
-        className="fixed inset-0 z-40 cursor-default"
-        onClick={onClose}
-        aria-hidden
-      />
+      <span className="fixed inset-0 z-40 cursor-default" onClick={onClose} aria-hidden />
       <div className="absolute left-0 top-full z-50 mt-1 w-56 rounded-xl bg-white p-3 text-left shadow-xl ring-1 ring-black/10">
         <p className="truncate text-xs font-bold text-brand">{busLabel}</p>
-
-        {cell.trips.length > 0 && (
-          <p className="mt-1.5 rounded-lg bg-emerald-50 px-2 py-1.5 text-[11px] text-emerald-800">
-            Bu gün kayıtlı sefer var:{" "}
-            <strong>{cell.trips.map((t) => t.title).join(", ")}</strong>. Sefer
-            doluluğu buradan silinmez — tur iptal edilecekse sefer kaydından
-            yapılır.
-          </p>
-        )}
 
         <div className="mt-2 grid gap-1">
           {MANUAL_STATUSES.map((s) => (
             <button
               key={s}
               type="button"
-              onClick={() => onSave(s, note)}
+              onClick={() => onSave({ status: s, driver, note })}
               className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium transition ${
-                cell.status === s
-                  ? "bg-brand text-white"
-                  : "text-slate-600 hover:bg-slate-100"
+                cell.status === s ? "bg-brand text-white" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
               <span
@@ -291,23 +266,34 @@ function CellEditor({
         </div>
 
         <label className="mt-2 block text-[11px] font-medium text-slate-500">
+          Şoför
+          <input
+            value={driver}
+            onChange={(e) => setDriver(e.target.value)}
+            maxLength={200}
+            placeholder="Şoför adı"
+            className={field}
+          />
+        </label>
+
+        <label className="mt-2 block text-[11px] font-medium text-slate-500">
           Not
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
             maxLength={200}
             placeholder="Kim için, hangi iş…"
-            className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs outline-none focus:border-brand"
+            className={field}
           />
         </label>
 
         <div className="mt-2 flex items-center justify-between">
           <button
             type="button"
-            onClick={() => onSave(cell.status, note)}
+            onClick={() => onSave({ status: cell.status, driver, note })}
             className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-white transition hover:bg-accent-dark"
           >
-            Notu Kaydet
+            Kaydet
           </button>
           <button
             type="button"
@@ -317,6 +303,11 @@ function CellEditor({
             Kapat
           </button>
         </div>
+        {/* Boşaltma yolu açıkça yazılı: "Müsait" + boş alanlar hücreyi siler. */}
+        <p className="mt-2 text-[10px] leading-snug text-slate-400">
+          Hücreyi boşaltmak için <strong>Müsait</strong> seçin ve şoför/not
+          alanlarını temizleyin.
+        </p>
       </div>
     </>
   );

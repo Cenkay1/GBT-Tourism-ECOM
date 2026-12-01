@@ -1155,6 +1155,25 @@ export async function cancelBookingByAdmin(
 export async function deleteBookingRecord(
   bookingId: string
 ): Promise<{ ok: boolean; error?: string }> {
+  const released = await releaseBookingResources(bookingId);
+  if (!released.ok) return released;
+
+  await prisma.booking.delete({ where: { id: bookingId } });
+  return { ok: true };
+}
+
+// Rezervasyonun TUTTUĞU kaynakları serbest bırakır: koltuklar, sadakat puanı,
+// kupon. Kaydı SİLMEZ.
+//
+// Neden ayrı: rezervasyon iki yoldan "gidiyor" —
+//   • çöp kutusuna taşınma (lib/trash.ts, 25 gün geri alınabilir)
+//   • kalıcı silme (deleteBookingRecord)
+// İkisi de koltuğu HEMEN bırakmak zorunda: koltuk 25 gün boyunca "dolu ama
+// yolcusu yok" kalırsa o yer satılamaz. Yan etkiler tek yerde dursun diye
+// ikisi de burayı çağırıyor.
+export async function releaseBookingResources(
+  bookingId: string
+): Promise<{ ok: boolean; error?: string }> {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: { passengers: { select: { seatCode: true } } },
@@ -1185,27 +1204,62 @@ export async function deleteBookingRecord(
     .map((p) => p.seatCode)
     .filter((c): c is string => !!c);
 
-  await prisma.$transaction([
-    ...(seatCodes.length
-      ? [
-          prisma.seat.updateMany({
-            // Yalnız bu rezervasyonun seferindeki koltuklar. departureId null
-            // ise doğrudan null eşitliği kullanılır: koşullu yayılım turun TÜM
-            // seferlerindeki aynı kodlu koltukları yakalar ve başka
-            // müşterinin koltuğunu boşaltırdı (cancelBooking ile aynı kural).
-            where: {
-              tourId: booking.tourId,
-              departureId: booking.departureId,
-              code: { in: seatCodes },
-            },
-            data: { status: "BOS", gender: null },
-          }),
-        ]
-      : []),
-    prisma.booking.delete({ where: { id: bookingId } }),
-  ]);
+  if (seatCodes.length) {
+    await prisma.seat.updateMany({
+      // Yalnız bu rezervasyonun seferindeki koltuklar. departureId null
+      // ise doğrudan null eşitliği kullanılır: koşullu yayılım turun TÜM
+      // seferlerindeki aynı kodlu koltukları yakalar ve başka
+      // müşterinin koltuğunu boşaltırdı (cancelBooking ile aynı kural).
+      where: {
+        tourId: booking.tourId,
+        departureId: booking.departureId,
+        code: { in: seatCodes },
+      },
+      data: { status: "BOS", gender: null },
+    });
+  }
 
   return { ok: true };
+}
+
+// Çöp kutusundan geri yüklenen rezervasyonun koltuklarını yeniden ister.
+//
+// Koltuk silme anında serbest bırakıldığı için garanti YOK: aradan geçen
+// sürede o yer başkasına satılmış olabilir. Hâlâ BOŞ olanlar geri alınır,
+// alınamayanların kodu döner — görevli yolcuyu elle başka koltuğa
+// yerleştirebilsin (koltuk tahtası / "Koltuk Değiştir").
+export async function reclaimBookingSeats(
+  bookingId: string
+): Promise<{ reclaimed: string[]; lost: string[] }> {
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: { passengers: { select: { seatCode: true, gender: true } } },
+  });
+  if (!booking) return { reclaimed: [], lost: [] };
+
+  // Bekleyen rezervasyonun koltuğu KILITLI, ödenmişin SATILDI olur.
+  const target = booking.status === "ODENDI" ? "SATILDI" : "KILITLI";
+  const reclaimed: string[] = [];
+  const lost: string[] = [];
+
+  for (const p of booking.passengers) {
+    if (!p.seatCode) continue;
+    // Koşullu güncelleme: yalnız hâlâ BOŞSA al. Araya giren bir satışın
+    // koltuğunu geri almak başkasının yerini elinden almak olurdu.
+    const res = await prisma.seat.updateMany({
+      where: {
+        tourId: booking.tourId,
+        departureId: booking.departureId,
+        code: p.seatCode,
+        status: "BOS",
+      },
+      data: { status: target, gender: p.gender },
+    });
+    if (res.count === 1) reclaimed.push(p.seatCode);
+    else lost.push(p.seatCode);
+  }
+
+  return { reclaimed, lost };
 }
 
 // iyzico'ya yönlendirilirken rezervasyonun tutma süresini uzat.

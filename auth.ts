@@ -42,10 +42,16 @@ providers.push(
       if (!email || !password) return null;
 
       const user = await prisma.user.findUnique({ where: { email } });
-      // Kullanıcı yoksa, yalnızca-Google hesabıysa (passwordHash yok) ya da
-      // üyelik PASİFE alınmışsa → null. Tek tip başarısızlık: enumeration'ı
-      // önlemek için ayrım yapılmaz (pasif üye de "hatalı bilgi" görür).
-      if (!user || !user.passwordHash || !user.active) return null;
+      // Kullanıcı yoksa, yalnızca-Google hesabıysa (passwordHash yok), üyelik
+      // PASİFE alınmışsa ya da üye ÇÖP KUTUSUNDAysa → null.
+      //
+      // deletedAt burada AYRICA kontrol ediliyor: lib/db.ts'teki çöp kutusu
+      // filtresi findUnique'e uygulanmıyor (Auth.js adapter'ı onu kullanıyor),
+      // yani filtreye güvenilirse silinmiş üye giriş yapabilirdi.
+      //
+      // Tek tip başarısızlık: enumeration'ı önlemek için ayrım yapılmaz
+      // (pasif ve silinmiş üye de "hatalı bilgi" görür).
+      if (!user || !user.passwordHash || !user.active || user.deletedAt) return null;
       const ok = await verifyPassword(password, user.passwordHash);
       if (!ok) return null;
 
@@ -69,17 +75,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   providers,
   callbacks: {
-    // Pasife alınmış üye hiçbir sağlayıcıyla giriş yapamaz. Credentials'ta
-    // authorize zaten engelliyor; bu kontrol GOOGLE akışını da kapatıyor —
-    // orada kullanıcı adapter üzerinden geldiği için authorize hiç çalışmaz.
+    // Pasife alınmış ya da ÇÖP KUTUSUNDAKİ üye hiçbir sağlayıcıyla giriş
+    // yapamaz. Credentials'ta authorize zaten engelliyor; bu kontrol GOOGLE
+    // akışını da kapatıyor — orada kullanıcı adapter üzerinden geldiği için
+    // authorize hiç çalışmaz.
     async signIn({ user }) {
       const email = user?.email ? normalizeEmail(user.email) : null;
       if (!email) return true;
       const existing = await prisma.user.findUnique({
         where: { email },
-        select: { active: true },
+        select: { active: true, deletedAt: true },
       });
-      if (existing && !existing.active) return false;
+      if (existing && (!existing.active || existing.deletedAt)) return false;
       return true;
     },
     async jwt({ token, user }) {
