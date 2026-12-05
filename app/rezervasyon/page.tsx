@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { currentCartToken } from "@/lib/cart-actions";
+import { currentCartToken, readCart } from "@/lib/cart-actions";
 import { getTourBySlug, formatPrice, formatDateTime, resolveDeparture } from "@/lib/tours";
 import { Gender } from "@/lib/shared";
 import { submitCheckout } from "@/lib/checkout-actions";
@@ -30,6 +30,10 @@ export default async function CheckoutPage({
   const cartToken = await currentCartToken();
   const tour = await getTourBySlug(tur, cartToken);
   if (!tour) notFound();
+
+  // Sepetteki kilidin bitiş anı — formda CANLI geri sayım için. Müşteri
+  // yolcu bilgilerini doldururken kaç dakikası kaldığını görmeli.
+  const cart = await readCart();
 
   // Satın alınan sefer: koltuk durumu, kalkış tarihi ve kontenjan buradan gelir.
   const departure = resolveDeparture(tour, sefer);
@@ -139,6 +143,7 @@ export default async function CheckoutPage({
           depositPercent={tour.depositPercent ?? 0}
           balanceDueDays={tour.balanceDueDays ?? 5}
           savedPassengers={savedPassengers}
+          holdExpiresAt={cart?.expiresAt ?? null}
           defaults={
             user
               ? {

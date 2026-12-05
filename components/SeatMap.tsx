@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { addToCartAction, removeFromCartAction } from "@/lib/cart-actions";
+import HoldCountdown from "@/components/HoldCountdown";
 import { HOLD_MINUTES } from "@/lib/shared";
 import {
   Tour,
@@ -29,9 +30,13 @@ interface Picked {
 export default function SeatMap({
   tour,
   departure,
+  holdExpiresAt = null,
 }: {
   tour: Tour;
   departure?: TourDeparture;
+  // Sepetteki kilidin bitiş anı (ISO). Şema modal olarak açıldığı için
+  // başlıktaki sepet rozeti görünmüyor: geri sayım burada da gösterilmeli.
+  holdExpiresAt?: string | null;
 }) {
   // Koltuk durumu sefer bazlıdır; sefer verilmezse tur seviyesi duruma düşülür.
   const rows = useMemo(
@@ -368,11 +373,21 @@ export default function SeatMap({
             ? `Devam Et (${selected.length} koltuk)`
             : `Sepete Ekle (${selected.length} koltuk)`}
         </button>
-        <p className="mt-2 text-center text-[11px] text-slate-400">
-          {selected.length > 0
-            ? `Koltuklarınız ${HOLD_MINUTES} dakika sizin için tutulur.`
-            : "Güvenli ödeme • iyzico"}
-        </p>
+        {/* Sepette koltuk varsa CANLI geri sayım; yoksa kuralın kendisi. */}
+        {holdExpiresAt && cartSeats.length > 0 ? (
+          <HoldCountdown
+            expiresAt={holdExpiresAt}
+            variant="banner"
+            label="Koltuklarınız sizin için tutuluyor"
+            className="mt-3"
+          />
+        ) : (
+          <p className="mt-2 text-center text-[11px] text-slate-400">
+            {selected.length > 0
+              ? `Sepete eklediğinizde koltuklarınız ${HOLD_MINUTES} dakika sizin için tutulur.`
+              : "Güvenli ödeme • iyzico"}
+          </p>
+        )}
       </aside>
 
       {/* Mobil işlem şeridi — koltuk seçildiği an ekranın altında sabit durur.

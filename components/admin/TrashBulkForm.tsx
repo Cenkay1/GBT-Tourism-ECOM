@@ -5,8 +5,16 @@
 // Buradaki kalıcı silme geri alınamaz, bu yüzden ayrı bir onay adımı var ve
 // metinde kaç kayıt olduğu yazılı. Satırlar karışık türde olduğu için her
 // onay kutusu "model:id" taşır (bkz. lib/admin-actions.ts bulkPurgeAction).
+//
+// DİKKAT — children bir <form> İÇİNE SARILMAZ: satırların kendi "Geri yükle"
+// ve "Kalıcı sil" formları var ve HTML'de <form> iç içe geçemez (ayrıntı:
+// components/admin/BulkDeleteForm.tsx). İşlem şeridi kendi formudur.
 import { useActionState, useRef, useState } from "react";
 import { bulkPurgeAction, bulkRestoreAction } from "@/lib/admin-actions";
+import {
+  readSelectedIds,
+  setAllCheckboxes,
+} from "@/components/admin/BulkDeleteForm";
 import type { FormState } from "@/lib/form-state";
 
 export default function TrashBulkForm({
@@ -16,52 +24,63 @@ export default function TrashBulkForm({
   total: number;
   children: React.ReactNode;
 }) {
-  const [purgeState, purgeAction, purging] = useActionState<FormState, FormData>(
+  const [purgeState, purgeDispatch, purging] = useActionState<FormState, FormData>(
     bulkPurgeAction,
     {}
   );
-  const [restoreState, restoreAction, restoring] = useActionState<FormState, FormData>(
+  const [restoreState, restoreDispatch, restoring] = useActionState<FormState, FormData>(
     bulkRestoreAction,
     {}
   );
-  const formRef = useRef<HTMLFormElement>(null);
-  const [selected, setSelected] = useState(0);
+  const scopeRef = useRef<HTMLDivElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const [ids, setIds] = useState<string[]>([]);
   const [confirming, setConfirming] = useState(false);
 
   const state = purgeState.error || purgeState.message ? purgeState : restoreState;
 
   function recount() {
-    const boxes = formRef.current?.querySelectorAll<HTMLInputElement>(
-      'input[name="ids"]'
-    );
-    if (!boxes) return;
-    let n = 0;
-    for (const b of boxes) if (b.checked) n++;
-    setSelected(n);
-    if (n === 0) setConfirming(false);
+    const next = readSelectedIds(scopeRef.current);
+    setIds(next);
+    if (next.length === 0) setConfirming(false);
   }
 
   function setAll(checked: boolean) {
-    const boxes = formRef.current?.querySelectorAll<HTMLInputElement>(
-      'input[name="ids"]'
-    );
-    if (!boxes) return;
-    for (const b of boxes) b.checked = checked;
+    setAllCheckboxes(scopeRef.current, checked);
     recount();
   }
 
+  // Gönderimde seçimi temizle (bkz. BulkDeleteForm'daki aynı not): React
+  // FormData'yı action çağrılmadan önce topluyor, temizlik payload'ı bozmaz.
+  function clearSelection() {
+    setAllCheckboxes(scopeRef.current, false);
+    if (selectAllRef.current) selectAllRef.current.checked = false;
+    setIds([]);
+    setConfirming(false);
+  }
+
+  function restoreAction(fd: FormData) {
+    clearSelection();
+    return restoreDispatch(fd);
+  }
+
+  function purgeAction(fd: FormData) {
+    clearSelection();
+    return purgeDispatch(fd);
+  }
+
+  const selected = ids.length;
+
   return (
-    <form
-      ref={formRef}
-      onChange={recount}
-      onSubmit={() => {
-        setConfirming(false);
-        setSelected(0);
-      }}
-    >
-      <div className="sticky top-0 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 backdrop-blur">
+    <div ref={scopeRef} onChange={recount}>
+      <form className="sticky top-0 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 backdrop-blur">
+        {ids.map((id) => (
+          <input key={id} type="hidden" name="ids" value={id} />
+        ))}
+
         <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
           <input
+            ref={selectAllRef}
             type="checkbox"
             onChange={(e) => setAll(e.target.checked)}
             className="h-4 w-4 cursor-pointer accent-accent"
@@ -124,7 +143,7 @@ export default function TrashBulkForm({
             </span>
           </>
         )}
-      </div>
+      </form>
 
       {state.error && (
         <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
@@ -138,7 +157,7 @@ export default function TrashBulkForm({
       )}
 
       {children}
-    </form>
+    </div>
   );
 }
 

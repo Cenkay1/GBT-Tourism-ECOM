@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { formatPrice } from "@/lib/tours";
 import { isIyzicoConfigured } from "@/lib/payment";
 import { simulateSuccess, simulateCancel } from "@/lib/payment-actions";
+import HoldCountdown from "@/components/HoldCountdown";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +69,17 @@ export default async function PaymentPage({
             {formatPrice(booking.totalAmount, booking.tour.currency)}
           </span>
         </div>
+
+        {/* Geri sayım ödeme ekranında da görünür: müşteri "ne kadar sürem
+            kaldı" sorusunu sayfa değiştirerek aramak zorunda kalmasın. */}
+        {!paid && !expired && booking.holdExpiresAt && (
+          <HoldCountdown
+            expiresAt={booking.holdExpiresAt.toISOString()}
+            variant="banner"
+            label="Koltuklarınız ödeme için tutuluyor"
+            className="mt-4"
+          />
+        )}
 
         {hata && (
           <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{hata}</p>

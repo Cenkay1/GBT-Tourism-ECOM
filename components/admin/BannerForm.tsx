@@ -1,3 +1,4 @@
+import Link from "next/link";
 import ImageUpload from "@/components/admin/ImageUpload";
 import BannerLinkPicker, { TourOption } from "@/components/admin/BannerLinkPicker";
 
@@ -52,12 +53,12 @@ export default function BannerForm({
           {submitLabel}
         </button>
         {!isNew && (
-          <a
+          <Link
             href="/admin/afisler"
             className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
           >
             Vazgeç
-          </a>
+          </Link>
         )}
       </div>
     </form>

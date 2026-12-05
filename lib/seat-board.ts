@@ -311,7 +311,7 @@ async function placeInto(
     if (source)
       await tx.seat.updateMany({
         where: { id: source.id, status: { in: [...HELD_SEAT_STATUSES] } },
-        data: { status: "BOS", gender: null },
+        data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
       });
   }
 
@@ -378,7 +378,7 @@ export async function unseatPassenger(passengerId: string): Promise<SeatOpResult
         if (seat)
           await tx.seat.updateMany({
             where: { id: seat.id, status: { in: [...HELD_SEAT_STATUSES] } },
-            data: { status: "BOS", gender: null },
+            data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
           });
       }
 

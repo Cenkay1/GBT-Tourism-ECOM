@@ -6,10 +6,18 @@
 // Sepet BOŞ olsa da bileşen basılır: ikon her sayfada (ana sayfa dahil)
 // duruyor. Önceden boş sepette null dönülüyordu ve müşteri sepetinin nerede
 // olduğunu ancak koltuk seçtikten sonra öğreniyordu.
-import { readCart } from "@/lib/cart-actions";
+//
+// Yarım kalmış ödeme de burada okunur: müşteri ödemeden geri çıktığında
+// koltukları artık rezervasyonda duruyor, sepette değil. Rozet o durumda
+// "ödemeniz yarım kaldı" diyor ve geri sayımı göstermeye devam ediyor —
+// önceden sepet boş görünüyor, müşteri koltuklarını kaybettiğini sanıyordu.
+import { readCart, readPendingCheckout } from "@/lib/cart-actions";
 import CartBadge from "@/components/CartBadge";
 
 export default async function HeaderCart() {
-  const cart = await readCart();
-  return <CartBadge initialCart={cart} />;
+  const [cart, pending] = await Promise.all([
+    readCart(),
+    readPendingCheckout(),
+  ]);
+  return <CartBadge initialCart={cart} initialPending={pending} />;
 }

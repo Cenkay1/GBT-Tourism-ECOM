@@ -4,15 +4,21 @@
 //
 // İş mantığı lib/cart.ts'te; burada yalnız çerez okuma/yazma, önbellek
 // tazeleme ve form dönüşleri var.
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { prisma } from "@/lib/db";
+import { clientIpFrom } from "@/lib/consent";
 import {
   addSeatToCart,
   removeSeatFromCart,
   clearCart,
   getCart,
+  getPendingCheckout,
+  releaseCheckoutToCart,
   type CartView,
+  type PendingCheckoutView,
 } from "@/lib/cart";
 import type { Gender } from "@/lib/shared";
 
@@ -116,4 +122,91 @@ export async function readCart(): Promise<CartView | null> {
 // Checkout akışı sepet anahtarını createPendingBooking'e geçirmek zorunda.
 export async function currentCartToken(): Promise<string | null> {
   return readCartToken();
+}
+
+// --- Yarım kalmış ödeme -----------------------------------------------------
+
+// Sunucu bileşenleri için düz okuma: bu tarayıcının ödemesi yarım kalmış
+// rezervasyonu var mı?
+export async function readPendingCheckout(): Promise<PendingCheckoutView | null> {
+  const token = await readCartToken();
+  if (!token) return null;
+  return getPendingCheckout(token);
+}
+
+// Koltukları sepete geri al: yarım kalmış rezervasyon iptal edilir, koltuklar
+// KALAN süreyle sepete döner (süre yenilenmez — bkz. releaseCheckoutToCart).
+export async function returnPendingToCartAction(): Promise<CartActionResult> {
+  const token = await readCartToken();
+  if (!token) return { ok: false, error: "Sepet bulunamadı.", cart: null };
+
+  const res = await releaseCheckoutToCart(token);
+  revalidateCartTargets();
+  const cart = await getCart(token);
+  if (!res.ok) return { ok: false, error: res.error, cart };
+  if (res.released === 0)
+    return {
+      ok: false,
+      error:
+        "Koltuklarınız bu arada satışa açılmış ve alınmış. Lütfen koltuk şemasından yeniden seçin.",
+      cart,
+    };
+  return { ok: true, cart };
+}
+
+// Ödemeye kaldığı yerden devam et: aynı rezervasyon için yeni bir iyzico
+// oturumu açılır (checkout token'ları kısa ömürlü, eskisi tekrar kullanılamaz)
+// ve müşteri ödeme sayfasına yönlendirilir.
+export async function resumeCheckoutAction(): Promise<{ error: string } | never> {
+  const token = await readCartToken();
+  if (!token) return { error: "Sepet bulunamadı." };
+
+  const pending = await getPendingCheckout(token);
+  if (!pending) return { error: "Yarım kalmış bir ödemeniz yok." };
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: pending.bookingId },
+    select: {
+      contactName: true,
+      contactEmail: true,
+      contactPhone: true,
+      tour: { select: { title: true, currency: true } },
+    },
+  });
+  if (!booking) return { error: "Rezervasyon bulunamadı." };
+
+  const h = await headers();
+  const proto = h.get("x-forwarded-proto") ?? "http";
+  const host = h.get("host") ?? "localhost:3000";
+
+  // 3D Secure ekranında süre dolmasın: checkout akışıyla aynı uzatma.
+  const { extendHoldForPayment } = await import("@/lib/booking");
+  await extendHoldForPayment(pending.bookingId).catch(() => {});
+
+  let redirectUrl: string;
+  try {
+    const { startPayment } = await import("@/lib/payment");
+    ({ redirectUrl } = await startPayment({
+      bookingId: pending.bookingId,
+      amount: pending.dueNow,
+      currency: booking.tour.currency,
+      contactName: booking.contactName,
+      contactEmail: booking.contactEmail,
+      contactPhone: booking.contactPhone,
+      ip: clientIpFrom(h) ?? undefined,
+      tourTitle: booking.tour.title,
+      baseUrl: `${proto}://${host}`,
+    }));
+  } catch (error) {
+    console.error("[sepet: ödemeye devam başlatılamadı]", {
+      bookingId: pending.bookingId,
+      error,
+    });
+    return {
+      error:
+        "Ödeme başlatılamadı. Koltuklarınız hâlâ sizde; lütfen tekrar deneyin.",
+    };
+  }
+
+  redirect(redirectUrl);
 }

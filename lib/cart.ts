@@ -162,8 +162,20 @@ export async function removeSeatFromCart(
 
   // Yalnız BENİM kilidim bırakılır: holdToken koşulu başka müşterinin
   // koltuğunu boşaltmayı engelliyor.
+  //
+  // holdExpiresAt dolu olmalı: koltuk bir rezervasyona geçtiğinde holdToken
+  // KORUNUYOR (sahiplik kaybolmasın diye) ama holdExpiresAt boşalıyor. O
+  // satıra buradan dokunulursa ödeme bekleyen rezervasyon koltuksuz kalırdı.
+  // Rezervasyona geçmiş koltuğu bırakmanın yolu releaseCheckoutToCart /
+  // cancelBooking.
   const res = await prisma.seat.updateMany({
-    where: { departureId, code, status: "KILITLI", holdToken: cartToken },
+    where: {
+      departureId,
+      code,
+      status: "KILITLI",
+      holdToken: cartToken,
+      holdExpiresAt: { not: null },
+    },
     data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
   });
   if (res.count === 0)
@@ -171,10 +183,17 @@ export async function removeSeatFromCart(
   return { ok: true };
 }
 
+// Sepeti boşalt. Rezervasyona geçmiş koltuklara DOKUNMAZ (bkz.
+// removeSeatFromCart'taki holdExpiresAt notu) — "Sepeti boşalt" düğmesi ödeme
+// bekleyen rezervasyonun koltuğunu elinden almasın.
 export async function clearCart(cartToken: string): Promise<{ released: number }> {
   if (!cartToken) return { released: 0 };
   const res = await prisma.seat.updateMany({
-    where: { holdToken: cartToken, status: "KILITLI" },
+    where: {
+      holdToken: cartToken,
+      status: "KILITLI",
+      holdExpiresAt: { not: null },
+    },
     data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
   });
   return { released: res.count };
@@ -222,17 +241,157 @@ export async function getCart(cartToken: string): Promise<CartView | null> {
   };
 }
 
-// Rezervasyona dönüşte: sepet alanlarını temizle, kilidi rezervasyona devret.
-// Kilit statüsü KILITLI kalır — koltuk hâlâ tutuluyor, artık süresi
-// Booking.holdExpiresAt'tan okunuyor.
-export async function detachCartSeats(
-  cartToken: string,
-  departureId: string,
-  codes: string[]
-): Promise<void> {
-  if (!cartToken || codes.length === 0) return;
-  await prisma.seat.updateMany({
-    where: { holdToken: cartToken, departureId, code: { in: codes } },
-    data: { holdToken: null, holdExpiresAt: null },
+// --- Yarım kalmış ödeme -----------------------------------------------------
+//
+// Müşteri formu doldurup ödemeye geçtiğinde koltuklar sepetten rezervasyona
+// devrolur: Seat.holdExpiresAt boşalır, süre Booking.holdExpiresAt'tan okunur.
+// Müşteri iyzico ekranından geri çıkarsa rezervasyon BEKLIYOR'da kalır ve
+// koltuklar KILITLI durur.
+//
+// Önceden bu noktada koltuğun holdToken'ı da siliniyordu ve müşteri KENDİ
+// koltuğunu tanıyamıyordu: sepet boş görünüyor, aynı koltuğu seçmeye
+// çalıştığında "az önce başka bir misafir aldı" uyarısı alıyor ve 15 dakika
+// beklemek zorunda kalıyordu. Artık holdToken korunduğu için dönen müşteri
+// kendi yarım kalmış işlemini buluyor.
+
+export interface PendingCheckoutView {
+  bookingId: string;
+  tourSlug: string;
+  tourTitle: string;
+  currency: string;
+  departureId: string;
+  departureDate: string; // ISO
+  seats: CartSeat[];
+  // Rezervasyonun toplamı ve bu adımda çekilecek tutar (kaporalı satışta
+  // kapora, peşin satışta toplam).
+  total: number;
+  dueNow: number;
+  expiresAt: string; // ISO — Booking.holdExpiresAt
+  expiresInSeconds: number;
+}
+
+// Bu sepet anahtarına ait, ÖDEMESİ TAMAMLANMAMIŞ ve süresi dolmamış
+// rezervasyon. Yoksa null.
+export async function getPendingCheckout(
+  cartToken: string
+): Promise<PendingCheckoutView | null> {
+  if (!cartToken) return null;
+
+  const booking = await prisma.booking.findFirst({
+    where: {
+      cartToken,
+      status: "BEKLIYOR",
+      holdExpiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: "desc" },
+    include: {
+      passengers: { select: { seatCode: true, gender: true } },
+      tour: { select: { slug: true, title: true, currency: true } },
+      // Son ödeme denemesinin tutarı = bu adımda çekilecek para. Kaporalı
+      // satışta rezervasyonun toplamından küçüktür, bu yüzden totalAmount
+      // kullanılamaz.
+      payments: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { amount: true },
+      },
+    },
   });
+  if (!booking || !booking.departureId || !booking.holdExpiresAt) return null;
+
+  const departure = await prisma.tourDeparture.findUnique({
+    where: { id: booking.departureId },
+    select: { departureDate: true },
+  });
+  if (!departure) return null;
+
+  const seats: CartSeat[] = booking.passengers
+    .filter((p) => !!p.seatCode)
+    .map((p) => ({
+      code: p.seatCode as string,
+      gender: p.gender === "E" || p.gender === "K" ? (p.gender as Gender) : null,
+    }))
+    .sort((a, b) => a.code.localeCompare(b.code, "tr"));
+
+  const expiresAt = booking.holdExpiresAt;
+  return {
+    bookingId: booking.id,
+    tourSlug: booking.tour.slug,
+    tourTitle: booking.tour.title,
+    currency: booking.tour.currency,
+    departureId: booking.departureId,
+    departureDate: departure.departureDate.toISOString(),
+    seats,
+    total: booking.totalAmount,
+    dueNow: booking.payments[0]?.amount ?? booking.totalAmount,
+    expiresAt: expiresAt.toISOString(),
+    expiresInSeconds: Math.max(
+      0,
+      Math.floor((expiresAt.getTime() - Date.now()) / 1000)
+    ),
+  };
+}
+
+export type ReleaseResult =
+  | { ok: true; released: number }
+  | { ok: false; error: string };
+
+// Yarım kalmış ödemeyi iptal edip koltukları SEPETE geri koy.
+//
+// Süre YENİLENMEZ: kalan pencere rezervasyonun holdExpiresAt'ından devralınır.
+// Yenilenseydi müşteri ödemeye girip çıkarak koltuğu sınırsız süre tutabilirdi.
+//
+// Koltuk arada BOŞ'a DÜŞMEZ. İptal edip sonra yeniden kilitlemek, aradaki
+// milisaniyelerde koltuğun başka bir misafire gitmesine açık kapı bırakıyordu
+// — müşteri kendi koltuğunu geri almaya çalışırken kaybedebilirdi. Bunun
+// yerine koltuk tek koşullu yazımla sepete devrediliyor (holdToken zaten
+// müşterinin, yalnız holdExpiresAt geri yazılıyor) ve rezervasyon koltuklara
+// DOKUNULMADAN iptal ediliyor.
+export async function releaseCheckoutToCart(
+  cartToken: string
+): Promise<ReleaseResult> {
+  const pending = await getPendingCheckout(cartToken);
+  if (!pending) return { ok: false, error: "Yarım kalmış bir ödemeniz yok." };
+
+  const until = new Date(pending.expiresAt);
+  const codes = pending.seats.map((s) => s.code);
+
+  // 1. Koltukları sepete devret. Koşul "KİLİTLİ + benim + rezervasyon kilidi"
+  //    diyor: başkasının koltuğu ya da zaten sepette olan bir satır bu
+  //    yazımdan etkilenmez.
+  const moved = codes.length
+    ? await prisma.seat.updateMany({
+        where: {
+          departureId: pending.departureId,
+          code: { in: codes },
+          status: "KILITLI",
+          holdToken: cartToken,
+          holdExpiresAt: null,
+        },
+        data: { holdExpiresAt: until },
+      })
+    : { count: 0 };
+
+  // 2. Rezervasyonu iptal et. cancelBooking KULLANILMAZ: o, koltukları BOŞ'a
+  //    çeker ve sepete yeni devredilmiş kilidi hemen siler.
+  await prisma.booking.update({
+    where: { id: pending.bookingId },
+    data: { status: "IPTAL" },
+  });
+
+  // Kupon geri açılır — müşteri ödemeden vazgeçmedi, adıma geri döndü.
+  const booking = await prisma.booking.findUnique({
+    where: { id: pending.bookingId },
+    select: { couponId: true },
+  });
+  if (booking?.couponId) {
+    try {
+      const { releaseCoupon } = await import("@/lib/coupons");
+      await releaseCoupon(booking.couponId);
+    } catch (e) {
+      console.error("[sepete geri alma: kupon geri açma hatası]", e);
+    }
+  }
+
+  return { ok: true, released: moved.count };
 }

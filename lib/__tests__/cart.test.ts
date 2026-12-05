@@ -284,9 +284,15 @@ describe("sepetten rezervasyona", () => {
 
     const seat = (await prisma.seat.findFirst({ where: { departureId, code: "2A" } }))!;
     expect(seat.status).toBe("KILITLI");
-    // Sepet alanları temizlendi: kilidi artık rezervasyon tutuyor.
-    expect(seat.holdToken).toBeNull();
+    // holdExpiresAt boşaldı: süre artık Booking.holdExpiresAt'tan okunuyor ve
+    // sepet süpürmesi bu satıra dokunmuyor.
     expect(seat.holdExpiresAt).toBeNull();
+    // holdToken KORUNDU: müşteri ödemeden geri çıktığında kendi koltuğunu
+    // tanıyabilmeli. Silindiğinde koltuk sahipsiz kalıyor ve müşteri 15
+    // dakika beklemek zorunda kalıyordu.
+    expect(seat.holdToken).toBe(tok);
+    const booking = (await prisma.booking.findUnique({ where: { id: res.bookingId } }))!;
+    expect(booking.cartToken).toBe(tok);
   });
 
   it("BAŞKA sepetin koltuğuyla rezervasyon AÇILMAZ", async () => {

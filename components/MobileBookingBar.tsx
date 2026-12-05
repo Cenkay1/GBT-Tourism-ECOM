@@ -15,9 +15,11 @@ import BookingLauncher from "@/components/BookingLauncher";
 export default function MobileBookingBar({
   tour,
   waitingByDeparture,
+  holdExpiresAt = null,
 }: {
   tour: Tour;
   waitingByDeparture?: Record<string, number>;
+  holdExpiresAt?: string | null;
 }) {
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur md:hidden">
@@ -33,6 +35,7 @@ export default function MobileBookingBar({
         <BookingLauncher
           tour={tour}
           waitingByDeparture={waitingByDeparture}
+          holdExpiresAt={holdExpiresAt}
           className="flex-1 rounded-xl bg-accent py-3 text-center text-sm font-bold text-white transition hover:bg-accent-dark"
         />
       </div>

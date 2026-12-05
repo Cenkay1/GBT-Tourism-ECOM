@@ -15,7 +15,7 @@ import {
 } from "@/lib/tours";
 import { MapPinIcon, BusIcon } from "@/components/Icons";
 import { waitlistCountsFor } from "@/lib/waitlist";
-import { currentCartToken } from "@/lib/cart-actions";
+import { currentCartToken, readCart } from "@/lib/cart-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +66,9 @@ export default async function TourDetail({
   // "sizin" olarak görünsün (bkz. lib/tours.ts cartToken).
   const cartToken = await currentCartToken();
   const tour = await getTourBySlug(slug, cartToken);
+  // Koltuk şeması modal içinde açılıyor ve başlıktaki sepet rozetini
+  // kapatıyor: geri sayımı şemanın içinde de göstermek için sepet okunuyor.
+  const cart = await readCart();
   if (!tour) notFound();
 
   // Müşteriye yalnız satışa açık ve tarihi geçmemiş seferler gösterilir
@@ -357,6 +360,7 @@ export default async function TourDetail({
           <BookingLauncher
             tour={tour}
             waitingByDeparture={waitingByDeparture}
+            holdExpiresAt={cart?.expiresAt ?? null}
             className="mt-5 w-full rounded-xl bg-accent py-3 text-center text-sm font-bold text-white transition hover:bg-accent-dark"
           />
           <p className="mt-2 text-center text-[11px] text-white/60">Güvenli ödeme • iyzico</p>
@@ -376,7 +380,11 @@ export default async function TourDetail({
       </div>
 
       {/* Mobilde ekranın altına yapışan satın alma şeridi (masaüstünde gizli). */}
-      <MobileBookingBar tour={tour} waitingByDeparture={waitingByDeparture} />
+      <MobileBookingBar
+        tour={tour}
+        waitingByDeparture={waitingByDeparture}
+        holdExpiresAt={cart?.expiresAt ?? null}
+      />
     </div>
   );
 }

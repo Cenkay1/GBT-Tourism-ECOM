@@ -176,6 +176,17 @@ model Booking {
   rooms                 String? // oda dağılımı, "2-1-0|1-0-1" (yetişkin-çocuk-bebek)
   paymentRef            String?
   holdExpiresAt         DateTime?
+  // Bu rezervasyonu açan SEPET anahtarı (lib/cart-actions.ts çerezi).
+  //
+  // Neden saklanıyor: müşteri formu doldurup ödemeye geçtiğinde koltuğun
+  // sepet süresi (Seat.holdExpiresAt) boşaltılır ve kilit rezervasyona geçer.
+  // Bu alan olmadan müşteri ödemeden geri çıktığında KENDİ koltuğunu
+  // tanıyamıyordu: sepet boş görünüyor, koltuk da "başkası tutuyor" diye
+  // reddediliyordu — müşteri 15 dakika beklemek zorunda kalıyordu. Artık
+  // dönen müşteri bu anahtarla kendi yarım kalmış ödemesini buluyor
+  // (lib/cart.ts getPendingCheckout) ve ya ödemeye devam ediyor ya da
+  // koltuklarını sepete geri alıyor.
+  cartToken             String?
   reminderSentAt        DateTime? // 24s öncesi hatırlatma gönderildi mi
   // --- Tahsilat (ön satış / elden kısmi ödeme) ---
   // totalAmount satışın TOPLAM tutarı; paidAmount bugüne kadar TAHSİL EDİLEN
@@ -231,6 +242,9 @@ model Booking {
   // rezervasyonA gelen devirler (başka tura devirde yeni rezervasyon açılır).
   transfersOut BookingTransfer[] @relation("TransferSource")
   transfersIn  BookingTransfer[] @relation("TransferTarget")
+
+  // Dönen müşterinin yarım kalmış ödemesi sepet anahtarıyla aranıyor.
+  @@index([cartToken])
 }
 
 // Tahsilat kaydı — bir rezervasyon için ALINAN para hareketi.

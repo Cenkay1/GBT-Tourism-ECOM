@@ -206,7 +206,9 @@ export async function releaseExpiredHolds(): Promise<void> {
                 code: { in: seatCodes },
                 status: "KILITLI",
               },
-              data: { status: "BOS", gender: null },
+              // holdToken da silinir: koltuk artık satışta, eski müşterinin
+              // sepet anahtarı üzerinde kalmamalı.
+              data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
             }),
           ]
         : []),
@@ -499,6 +501,11 @@ export async function createPendingBooking(
           consentVersion: input.consent?.consentVersion ?? null,
           consentIp: input.consent?.consentIp ?? null,
           holdExpiresAt,
+          // Sepet anahtarı rezervasyonda SAKLANIR: müşteri ödemeden geri
+          // çıkarsa kendi yarım kalmış işlemini bununla buluyor
+          // (lib/cart.ts getPendingCheckout). Olmadan sepet boş görünüyor,
+          // koltuk da "başkası tutuyor" diye reddediliyordu.
+          cartToken,
           passengers: {
             create: input.passengers.map((p, i) => ({
               firstName: p.firstName,
@@ -550,7 +557,15 @@ export async function createPendingBooking(
           data: {
             status: "KILITLI",
             gender: genderByCode[code],
-            holdToken: null,
+            // holdToken KORUNUR, holdExpiresAt BOŞALTILIR.
+            //
+            // holdExpiresAt'in boşalması kilidin artık sepete değil
+            // rezervasyona ait olduğunu söyler: süre Booking.holdExpiresAt'tan
+            // okunur ve sepet süpürmesi (releaseExpiredHolds) bu satıra
+            // dokunmaz. holdToken ise müşterinin KİMLİĞİ — silinirse koltuk
+            // sahipsiz kalıyor ve müşteri ödemeden geri çıktığında kendi
+            // koltuğunu geri alamıyordu.
+            holdToken: cartToken,
             holdExpiresAt: null,
           },
         });
@@ -775,7 +790,8 @@ export async function markBookingPaid(
               ...(booking.departureId ? { departureId: booking.departureId } : {}),
               code: { in: seatCodes },
             },
-            data: { status: "SATILDI" },
+            // Koltuk satıldı: sepet izi (holdToken) burada biter.
+            data: { status: "SATILDI", holdToken: null, holdExpiresAt: null },
           }),
         ]
       : []),
@@ -998,7 +1014,7 @@ export async function cancelBooking(bookingId: string): Promise<void> {
               code: { in: seatCodes },
               status: "KILITLI",
             },
-            data: { status: "BOS", gender: null },
+            data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
           }),
         ]
       : []),
@@ -1090,7 +1106,7 @@ export async function cancelBookingByAdmin(
                 departureId: booking.departureId,
                 code: { in: seatCodes },
               },
-              data: { status: "BOS", gender: null },
+              data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
             }),
           ]
         : []),
@@ -1215,7 +1231,7 @@ export async function releaseBookingResources(
         departureId: booking.departureId,
         code: { in: seatCodes },
       },
-      data: { status: "BOS", gender: null },
+      data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
     });
   }
 
@@ -1326,7 +1342,7 @@ export async function releaseOrphanSeats(
 
   await prisma.seat.updateMany({
     where: { departureId, code: { in: orphans }, status: { in: ["SATILDI", "KILITLI"] } },
-    data: { status: "BOS", gender: null },
+    data: { status: "BOS", gender: null, holdToken: null, holdExpiresAt: null },
   });
   return { released: orphans.length, codes: orphans };
 }

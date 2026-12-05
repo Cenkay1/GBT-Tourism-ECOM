@@ -28,6 +28,11 @@ import { existsSync, statSync } from "node:fs";
 //      onarılmalı, kolonları eklenmeli.
 import { rawPrismaClient } from "../lib/db";
 import { repairSeatIndexes, repairSeatlessDepartures } from "../lib/seat-index-repair";
+import {
+  backfillCollectionLedger,
+  backfillTourDeposit,
+} from "../lib/legacy-backfill";
+import { DEFAULT_DEPOSIT_PERCENT } from "../lib/shared";
 
 const prisma = rawPrismaClient();
 
@@ -796,6 +801,32 @@ async function main() {
     backfilledCount > 0
       ? `  + ${backfilledCount} ödenmiş rezervasyonun tahsilatı toplam tutarına eşitlendi`
       : "  = eşitlenecek rezervasyon yok"
+  );
+
+  // Yukarıdaki adım paidAmount'ı doldurur ama DEFTERE (Collection) satır
+  // yazmaz. paidAmount artık defterden türetildiği için (syncPaidAmount) böyle
+  // bir kayda ilk tahsilat girildiğinde eski tutar yok oluyor: 500 ödenmiş
+  // rezervasyona 1500 girilince bakiye kapanmıyor, 500 borç kalıyordu.
+  // Bu yüzden 8. adımın HEMEN ARDINDAN açılış satırları yazılır.
+  console.log("== 9. Tahsilat defteri açılış kayıtları ==");
+  const ledger = await backfillCollectionLedger(prisma);
+  console.log(
+    ledger.created > 0
+      ? `  + ${ledger.created} rezervasyona açılış satırı yazıldı ` +
+          `(${ledger.linked} tanesi iyzico ödemesiyle eşlendi), ${ledger.skipped} kayıt zaten defterliydi`
+      : `  = açılış satırı gereken rezervasyon yok (${ledger.skipped} kayıt zaten defterli)`
+  );
+
+  console.log("== 10. Eski turlarda ön ödeme (kapora) ==");
+  // depositPercent şemaya 0 varsayılanıyla eklendi ve yalnız YENİ tur formu
+  // %25 öneriyor. Daha önce açılmış turlarda 0 kaldığı için müşteri "ön ödeme
+  // ile rezerve et" seçeneğini hiç görmüyor, o turda açık bakiye hiç
+  // oluşmuyordu. Elle ayarlanmış oranlara dokunulmaz.
+  const deposit = await backfillTourDeposit(DEFAULT_DEPOSIT_PERCENT, prisma);
+  console.log(
+    deposit.updated > 0
+      ? `  + ${deposit.updated} turda ön ödeme %${deposit.percent} olarak açıldı`
+      : "  = ön ödemesi kapalı tur yok"
   );
 
   console.log("== Özet ==");

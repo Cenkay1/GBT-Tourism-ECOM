@@ -13,10 +13,13 @@ export default function BookingLauncher({
   className,
   label,
   waitingByDeparture,
+  holdExpiresAt = null,
 }: {
   tour: Tour;
   className?: string;
   label?: string;
+  // Sepet kilidinin bitiş anı — koltuk şemasındaki geri sayım için.
+  holdExpiresAt?: string | null;
   // Sefer id → yedek listede bekleyen kişi sayısı. Sunucuda hesaplanıp
   // geçiliyor (tur sayfası); dolu seferde müşteriye sıranın uzunluğu yazılsın.
   waitingByDeparture?: Record<string, number>;
@@ -107,7 +110,12 @@ export default function BookingLauncher({
                 />
               ) : isSeat ? (
                 // Sefer değişince koltuk seçimi sıfırlanmalı: key ile yeniden kur.
-                <SeatMap key={departure.id} tour={tour} departure={departure} />
+                <SeatMap
+                  key={departure.id}
+                  tour={tour}
+                  departure={departure}
+                  holdExpiresAt={holdExpiresAt}
+                />
               ) : (
                 <CapacityBooking key={departure.id} tour={tour} departure={departure} />
               )}

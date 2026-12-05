@@ -39,6 +39,7 @@ import { COUNTRIES } from "@/lib/countries";
 import type { SavedPassengerView } from "@/lib/saved-passengers";
 import RoomsEditor, { packRooms } from "@/components/RoomsEditor";
 import IdDocumentUpload from "@/components/IdDocumentUpload";
+import HoldCountdown from "@/components/HoldCountdown";
 
 export interface CheckoutTour {
   id: string;
@@ -82,6 +83,7 @@ export default function CheckoutForm({
   depositPercent = 0,
   balanceDueDays = 5,
   savedPassengers = [],
+  holdExpiresAt = null,
 }: {
   tour: CheckoutTour;
   seats: SeatPick[];
@@ -108,6 +110,10 @@ export default function CheckoutForm({
   // Giriş yapmış müşterinin hesabına kaydettiği kişiler. Boşsa seçici
   // gösterilmez (misafir alışverişi eskisi gibi çalışır).
   savedPassengers?: SavedPassengerView[];
+  // Sepetteki kilidin bitiş anı (ISO). Form doldurulurken geri sayım CANLI
+  // gösterilir: önceden burada yalnız "15 dk süreyle ayrılır" yazıyordu ve
+  // müşteri gerçekte kaç dakikası kaldığını göremiyordu.
+  holdExpiresAt?: string | null;
 }) {
   const isSeat = tour.bookingType === "KOLTUK";
   const count = isSeat ? seats.length : quantity;
@@ -961,10 +967,19 @@ export default function CheckoutForm({
             Devam etmek için yukarıdaki iki onayı işaretleyin.
           </p>
         )}
-        <p className="mt-2 text-center text-[11px] text-slate-400">
-          Koltuklarınız ödeme tamamlanana kadar {HOLD_MINUTES} dk süreyle size ayrılır.
-          Ödemeden vazgeçerseniz hemen serbest bırakılır.
-        </p>
+        {holdExpiresAt ? (
+          <HoldCountdown
+            expiresAt={holdExpiresAt}
+            variant="banner"
+            label="Koltuklarınız sizin için tutuluyor"
+            className="mt-3"
+          />
+        ) : (
+          <p className="mt-2 text-center text-[11px] text-slate-400">
+            Koltuklarınız ödeme tamamlanana kadar {HOLD_MINUTES} dk süreyle size
+            ayrılır.
+          </p>
+        )}
       </aside>
     </form>
   );
