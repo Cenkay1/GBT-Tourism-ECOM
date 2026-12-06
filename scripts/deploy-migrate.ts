@@ -508,8 +508,12 @@ async function main() {
 
   console.log("== 2. Kolonlar ==");
   let added = 0;
-  const add = async (t: string, c: string, ddl: string) => {
-    if (await addColumn(t, c, ddl)) added++;
+  // Dönüş değeri: kolon YENİ eklendiyse true. Kolona bağlı bir indeks
+  // kurmak gerektiğinde çağıran bunu kontrol ediyor.
+  const add = async (t: string, c: string, ddl: string): Promise<boolean> => {
+    const created = await addColumn(t, c, ddl);
+    if (created) added++;
+    return created;
   };
 
   // Tour
@@ -616,6 +620,17 @@ async function main() {
   // Kupon: rezervasyona bağlı indirim kuponu ve düşen tutar.
   await add("Booking", "couponId", `"couponId" TEXT`);
   await add("Booking", "couponAmount", `"couponAmount" INTEGER NOT NULL DEFAULT 0`);
+
+  // Sepet anahtarı: müşteri ödemeden geri çıktığında kendi yarım kalmış
+  // işlemini bulabilsin diye saklanır (lib/cart.ts getPendingCheckout).
+  // Bu kolon olmadan sepet akışı 500 verir.
+  if (await add("Booking", "cartToken", `"cartToken" TEXT`)) {
+    // Dönen müşterinin rezervasyonu bu anahtarla aranıyor.
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "Booking_cartToken_idx" ON "Booking"("cartToken")`
+    );
+    console.log(`  + Booking_cartToken_idx`);
+  }
 
   // Çöp kutusu ("Son Silinenler"): silme işareti. NULL = silinmemiş, yani
   // mevcut kayıtların hepsi aktif kalır.
