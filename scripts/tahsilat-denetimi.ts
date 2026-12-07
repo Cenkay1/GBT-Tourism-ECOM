@@ -1,32 +1,7 @@
-// Tahsilat denetimi — "ödendi görünüyor ama parası gerçekten geldi mi?"
-//
-// Neden gerekti: deploy-migrate'in (artık kaldırılmış) 8. adımı her dağıtımda
-//   UPDATE Booking SET paidAmount = totalAmount WHERE status='ODENDI' AND paidAmount=0
-// çalıştırıyordu. "ODENDI" durumu paranın tahsil edildiğini GÖSTERMEZ, bu
-// yüzden hiç tahsil edilmemiş rezervasyonlar kendiliğinden "tamamı ödendi"
-// görünür hâle geldi. Ardından tahsilat defteri açılış göçü bu yanlış tutarı
-// deftere de yazdı.
-//
-// Bu script HİÇBİR ŞEY DEĞİŞTİRMEZ — yalnız raporlar. Her rezervasyonun
-// parasının arkasında ne kadar KANIT olduğunu gösterir:
-//
-//   KANITLI   : başarılı iyzico ödemesi var (para gerçekten geçti)
-//   ELDEN     : nakit/havale/kart satışı — görevli tahsil etmiş olabilir,
-//               sistemde dış kanıt yok, KARAR SİZİN
-//   KANITSIZ  : ONLINE satış ama başarılı ödeme kaydı YOK — bu tutar büyük
-//               ihtimalle göçün uydurduğu paradır
-//
-// Kullanım:
-//   DATABASE_URL="file:/var/www/gbt/data/prod.db" npx tsx scripts/tahsilat-denetimi.ts
-//
-// Yalnız şüphelileri görmek için:
-//   ... npx tsx scripts/tahsilat-denetimi.ts --sadece-kanitsiz
 import { rawPrismaClient } from "../lib/db";
-import { LEGACY_COLLECTION_NOTE } from "../lib/legacy-backfill";
+import { denetle, type Kanit } from "../lib/collection-audit";
 
 const prisma = rawPrismaClient();
-
-type Kanit = "KANITLI" | "ELDEN" | "KANITSIZ";
 
 function tl(n: number): string {
   return n.toLocaleString("tr-TR") + " ₺";
@@ -35,67 +10,29 @@ function tl(n: number): string {
 async function main() {
   const sadeceKanitsiz = process.argv.includes("--sadece-kanitsiz");
 
-  const bookings = await prisma.booking.findMany({
-    where: { paidAmount: { gt: 0 }, deletedAt: null },
-    orderBy: { createdAt: "asc" },
-    select: {
-      id: true,
-      status: true,
-      paymentMethod: true,
-      totalAmount: true,
-      paidAmount: true,
-      contactName: true,
-      createdAt: true,
-      tour: { select: { title: true } },
-      payments: { select: { status: true, paidAmount: true, amount: true } },
-      collections: {
-        where: { deletedAt: null },
-        select: { id: true, amount: true, note: true, paymentId: true },
-      },
-    },
-  });
-
-  const satirlar = bookings.map((b) => {
-    const basarili = b.payments.filter((p) => p.status === "BASARILI");
-    const odenenOnline = basarili.reduce(
-      (t, p) => t + (p.paidAmount ?? p.amount),
-      0
-    );
-    // Açılış satırı dışındaki defter kayıtları: görevlinin ELLE girdiği,
-    // yani bilinçli olarak kaydedilmiş tahsilatlar.
-    const elleGirilen = b.collections
-      .filter((c) => c.note !== LEGACY_COLLECTION_NOTE)
-      .reduce((t, c) => t + c.amount, 0);
-    const acilisSatiri = b.collections.find(
-      (c) => c.note === LEGACY_COLLECTION_NOTE
-    );
-
-    const elden =
-      b.paymentMethod === "NAKIT" ||
-      b.paymentMethod === "HAVALE" ||
-      b.paymentMethod === "KREDI_KARTI";
-
-    let kanit: Kanit;
-    if (basarili.length > 0 || elleGirilen > 0) kanit = "KANITLI";
-    else if (elden) kanit = "ELDEN";
-    else kanit = "KANITSIZ";
-
-    return { b, kanit, odenenOnline, elleGirilen, acilisSatiri };
-  });
+  // Sınıflandırma lib/collection-audit.ts'te: düzeltme script'i (tahsilat-
+  // duzelt.ts) AYNI kuralı kullanmalı, yoksa rapor ile düzeltme ayrışır.
+  const { defterBasi, satirlar } = await denetle(prisma);
 
   const say = (k: Kanit) => satirlar.filter((s) => s.kanit === k);
   const topla = (k: Kanit) =>
-    say(k).reduce((t, s) => t + s.b.paidAmount, 0);
+    say(k).reduce((t, s) => t + s.paidAmount, 0);
 
   console.log("=".repeat(78));
   console.log("TAHSİLAT DENETİMİ — parası 'gelmiş' görünen rezervasyonlar");
   console.log("=".repeat(78));
   console.log(`Toplam incelenen : ${satirlar.length} rezervasyon`);
   console.log(
+    `Defter başlangıcı: ${defterBasi ? defterBasi.toISOString().slice(0, 10) : "— (hiç gerçek tahsilat satırı yok)"}`
+  );
+  console.log(
     `  KANITLI        : ${say("KANITLI").length.toString().padStart(4)} kayıt — ${tl(topla("KANITLI"))}  (iyzico ödemesi ya da elle girilmiş tahsilat var)`
   );
   console.log(
-    `  ELDEN          : ${say("ELDEN").length.toString().padStart(4)} kayıt — ${tl(topla("ELDEN"))}  (nakit/havale satış — kararı siz verin)`
+    `  ŞÜPHELİ        : ${say("SUPHELI").length.toString().padStart(4)} kayıt — ${tl(topla("SUPHELI"))}  ⚠ defter çalışırken açıldı ama hiç tahsilat girilmemiş`
+  );
+  console.log(
+    `  ELDEN          : ${say("ELDEN").length.toString().padStart(4)} kayıt — ${tl(topla("ELDEN"))}  (defterden ESKİ nakit/havale satış — kararı siz verin)`
   );
   console.log(
     `  KANITSIZ       : ${say("KANITSIZ").length.toString().padStart(4)} kayıt — ${tl(topla("KANITSIZ"))}  ⚠ büyük ihtimalle göçün uydurduğu para`
@@ -103,7 +40,7 @@ async function main() {
   console.log("");
 
   const gosterilecek = sadeceKanitsiz
-    ? satirlar.filter((s) => s.kanit === "KANITSIZ")
+    ? satirlar.filter((s) => s.kanit === "KANITSIZ" || s.kanit === "SUPHELI")
     : satirlar;
 
   if (gosterilecek.length === 0) {
@@ -114,23 +51,23 @@ async function main() {
 
   console.log("-".repeat(78));
   for (const s of gosterilecek) {
-    const { b } = s;
-    const isaret = s.kanit === "KANITSIZ" ? "⚠" : " ";
+        const isaret =
+      s.kanit === "KANITSIZ" || s.kanit === "SUPHELI" ? "⚠" : " ";
     console.log(
-      `${isaret} [${s.kanit.padEnd(8)}] ${b.id}  ${b.createdAt.toISOString().slice(0, 10)}`
+      `${isaret} [${s.kanit.padEnd(8)}] ${s.id}  ${s.createdAt.toISOString().slice(0, 10)}`
     );
     console.log(
-      `             ${b.contactName} · ${b.tour.title.slice(0, 40)} · durum ${b.status} · yöntem ${b.paymentMethod}`
+      `             ${s.contactName} · ${s.tourTitle.slice(0, 40)} · durum ${s.status} · yöntem ${s.paymentMethod}`
     );
     console.log(
-      `             toplam ${tl(b.totalAmount)} · tahsil görünen ${tl(b.paidAmount)}` +
+      `             toplam ${tl(s.totalAmount)} · tahsil görünen ${tl(s.paidAmount)}` +
         (s.odenenOnline > 0 ? ` · iyzico ${tl(s.odenenOnline)}` : "") +
         (s.elleGirilen > 0 ? ` · elle girilen ${tl(s.elleGirilen)}` : "")
     );
-    if (s.acilisSatiri)
+    if (s.acilisSatiriId)
       console.log(
-        `             açılış satırı: ${tl(s.acilisSatiri.amount)}` +
-          (s.acilisSatiri.paymentId
+        `             açılış satırı: ${tl(s.acilisSatiriTutar)}` +
+          (s.acilisSatiriKilitli
             ? " (iyzico ödemesine bağlı — silinemez)"
             : " (silinebilir)")
       );
@@ -143,7 +80,7 @@ async function main() {
     "  • Tek tek  : /admin/rezervasyonlar → kayıt → Tahsilat → açılış satırını sil"
   );
   console.log(
-    "  • Toplu    : npx tsx scripts/tahsilat-duzelt.ts --kanitsiz --uygula"
+    "  • Toplu    : npx tsx scripts/tahsilat-duzelt.ts --supheli --uygula"
   );
   console.log(
     "               (önce --uygula OLMADAN çalıştırın: ne yapacağını yazar, dokunmaz)"
