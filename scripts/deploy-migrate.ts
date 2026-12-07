@@ -506,6 +506,31 @@ async function main() {
     console.log("  = TaskNote tablosu zaten var");
   }
 
+  // Kısmi iptal kaydı (bir rezervasyondan çıkarılan yolcular).
+  if (!(await tableExists("BookingCancellation"))) {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE "BookingCancellation" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "bookingId" TEXT NOT NULL,
+        "firstName" TEXT NOT NULL,
+        "lastName" TEXT NOT NULL,
+        "idNumber" TEXT,
+        "seatCode" TEXT,
+        "amount" INTEGER NOT NULL,
+        "reason" TEXT NOT NULL,
+        "actor" TEXT NOT NULL DEFAULT 'ADMIN',
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "BookingCancellation_bookingId_fkey" FOREIGN KEY ("bookingId")
+          REFERENCES "Booking" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      )`);
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX "BookingCancellation_bookingId_idx" ON "BookingCancellation"("bookingId")`
+    );
+    console.log("  + BookingCancellation tablosu");
+  } else {
+    console.log("  = BookingCancellation tablosu zaten var");
+  }
+
   console.log("== 2. Kolonlar ==");
   let added = 0;
   // Dönüş değeri: kolon YENİ eklendiyse true. Kolona bağlı bir indeks
@@ -802,27 +827,38 @@ async function main() {
   }
 
   console.log("== 8. Geçmiş rezervasyonların tahsilatı ==");
-  // paidAmount kolonu 0 varsayılanıyla eklendi. Geçmişte ödenmiş (ODENDI)
-  // rezervasyonlar peşin tahsil edilmişti; eşitlenmezse panelde hepsi
-  // "ödeme alınmadı" (kırmızı) görünür ve zamanlanmış görev bunları eksik
-  // ödemeli sanıp İPTAL ETMEYE kalkar. Yalnız paidAmount'ı 0 olanlar
-  // güncellenir — bu adım tekrar çalıştırılabilir ve sonradan girilen
-  // kısmi tahsilatları bozmaz.
-  // Kolondan kolona atama Prisma updateMany ile yapılamadığı için ham SQL.
-  const backfilledCount = await prisma.$executeRawUnsafe(
-    `UPDATE "Booking" SET "paidAmount" = "totalAmount" WHERE "status" = 'ODENDI' AND "paidAmount" = 0`
-  );
-  console.log(
-    backfilledCount > 0
-      ? `  + ${backfilledCount} ödenmiş rezervasyonun tahsilatı toplam tutarına eşitlendi`
-      : "  = eşitlenecek rezervasyon yok"
-  );
+  // KALDIRILDI — bu adım PARA UYDURUYORDU.
+  //
+  // Eskiden şunu yapıyordu:
+  //   UPDATE Booking SET paidAmount = totalAmount
+  //   WHERE status = 'ODENDI' AND paidAmount = 0
+  //
+  // Amacı tahsilat kolonu ilk eklendiğinde geçmiş kayıtların panelde
+  // "ödeme alınmadı" (kırmızı) görünmesini engellemekti ve TEK SEFERLİK bir
+  // göç olarak yazılmıştı. Ama her dağıtımda çalışıyordu ve "ODENDI" durumu
+  // paranın GERÇEKTEN tahsil edildiğini göstermiyor: ön ödemeli ya da hiç
+  // tahsil edilmemiş rezervasyonlar da bu duruma gelebiliyor. Sonuç: tahsil
+  // edilmemiş rezervasyonlar kendiliğinden "tamamı ödendi" görünüyordu.
+  //
+  // Daha kötüsü: görevli bir tutarı elle düzeltip 0'a çekse bile BİR SONRAKİ
+  // DAĞITIM onu sessizce yeniden toplam tutara şişiriyordu — düzeltmenin
+  // kalıcı olmasının imkânı yoktu.
+  //
+  // Artık paranın tek doğru kaynağı tahsilat defteri (Collection). Eksik
+  // görünen kayıtlar için panelden tahsilat girilir; hangi kayıtların
+  // şüpheli olduğunu scripts/tahsilat-denetimi.ts raporlar.
+  console.log("  = atlandı (bu adım kaldırıldı — gerekçe kaynakta)");
 
-  // Yukarıdaki adım paidAmount'ı doldurur ama DEFTERE (Collection) satır
-  // yazmaz. paidAmount artık defterden türetildiği için (syncPaidAmount) böyle
-  // bir kayda ilk tahsilat girildiğinde eski tutar yok oluyor: 500 ödenmiş
-  // rezervasyona 1500 girilince bakiye kapanmıyor, 500 borç kalıyordu.
-  // Bu yüzden 8. adımın HEMEN ARDINDAN açılış satırları yazılır.
+  // Geçmişte paidAmount deftersiz doldurulmuştu (yukarıdaki kaldırılan adım
+  // ve tahsilat sisteminden önceki kayıtlar). paidAmount artık defterden
+  // türetildiği için (syncPaidAmount) böyle bir kayda ilk tahsilat
+  // girildiğinde eski tutar yok oluyordu: 500 ödenmiş rezervasyona 1500
+  // girilince bakiye kapanmıyor, 500 borç kalıyordu. Açılış satırı bunu
+  // kapatıyor.
+  //
+  // DİKKAT: açılış satırı paidAmount'ı DOĞRU VARSAYAR. Kaldırılan 8. adım
+  // yüzünden şişmiş bir tutar varsa, açılış satırı o yanlış tutarı deftere
+  // yazar. Denetim için: scripts/tahsilat-denetimi.ts
   console.log("== 9. Tahsilat defteri açılış kayıtları ==");
   const ledger = await backfillCollectionLedger(prisma);
   console.log(

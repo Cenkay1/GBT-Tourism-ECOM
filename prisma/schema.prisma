@@ -242,6 +242,9 @@ model Booking {
   // rezervasyonA gelen devirler (başka tura devirde yeni rezervasyon açılır).
   transfersOut BookingTransfer[] @relation("TransferSource")
   transfersIn  BookingTransfer[] @relation("TransferTarget")
+  // Bu rezervasyondan ÇIKARILAN yolcular (kısmi iptal) — yolcu satırı
+  // silindiği için kaydın tek izi burasıdır.
+  cancellations BookingCancellation[]
 
   // Dönen müşterinin yarım kalmış ödemesi sepet anahtarıyla aranıyor.
   @@index([cartToken])
@@ -475,6 +478,37 @@ model PointsLedger {
 //   • BAŞKA tura devir: hedef turda YENİ rezervasyon açılır, yolcu oraya
 //     taşınır ve kaynak rezervasyondaki yeri boşaltılır. Fiyat farkı
 //     priceDifference'a yazılır: artı = müşteri borçlu, eksi = iade edilecek.
+// Kısmi iptal kaydı — çok kişilik bir rezervasyondan ÇIKARILAN yolcu.
+//
+// Neden ayrı tablo: 6 kişilik rezervasyonun 3 kişisi vazgeçtiğinde eskiden
+// tek yol kaydı tamamen silip 3 kişilik yenisini açmaktı; rezervasyon
+// numarası, ödeme geçmişi ve tahsilat defteri bu sırada kayboluyordu.
+// Artık yolcular kayıttan çıkarılıyor, koltukları satışa açılıyor ve toplam
+// tutar kişi payı kadar düşüyor.
+//
+// Yolcu SATIRI siliniyor (deletedAt ile işaretlenmiyor): yolcular 38 ayrı
+// yerde iç içe sorgularla okunuyor ve iç içe okumalar çöp kutusu filtresine
+// takılmıyor — bir tanesini atlamak iptal edilmiş yolcuyu otobüs listesinde
+// bırakırdı. Bu yüzden "kim, neden, ne zaman çıkarıldı" bilgisi burada
+// kopyalanarak saklanıyor.
+model BookingCancellation {
+  id        String  @id @default(cuid())
+  bookingId String
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  // Çıkarılan yolcunun anlık kopyası (satır silindiği için).
+  firstName String
+  lastName  String
+  idNumber  String?
+  seatCode  String?
+  // Bu yolcu için toplam tutardan düşülen kişi payı.
+  amount    Int
+  reason    String
+  actor     String  @default("ADMIN") // ADMIN | MUSTERI
+  createdAt DateTime @default(now())
+
+  @@index([bookingId])
+}
+
 model BookingTransfer {
   id        String  @id @default(cuid())
   bookingId String // devrin yapıldığı (kaynak) rezervasyon

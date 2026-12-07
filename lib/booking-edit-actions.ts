@@ -89,3 +89,45 @@ export async function updatePassengerInfoAction(
     revalidateBookingViews(passenger.bookingId, passenger.booking.tourId);
   return { ok: true, message: res.message };
 }
+
+// --- Kısmi iptal (rezervasyondan yolcu çıkarma) -----------------------------
+
+// Seçilen yolcuları rezervasyondan çıkarır: koltukları satışa açılır, toplam
+// tutar kişi payı kadar düşer, rezervasyonun kendisi DURUR.
+//
+// Para iade edilmez ve tahsilat defterine dokunulmaz — fazla tahsilat
+// panelde "iade edilecek" olarak görünür (bkz. lib/booking-cancel.ts).
+export async function cancelPassengersAction(
+  _prev: FormState,
+  fd: FormData
+): Promise<FormState> {
+  await requireAdmin();
+
+  const bookingId = s(fd, "bookingId");
+  const reason = s(fd, "reason");
+  const passengerIds = fd
+    .getAll("passengerIds")
+    .map((v) => String(v))
+    .filter(Boolean);
+
+  const { cancelPassengers } = await import("@/lib/booking-cancel");
+  const res = await cancelPassengers({ bookingId, passengerIds, reason });
+  if (!res.ok) return { ok: false, error: res.error };
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: { tourId: true, tour: { select: { currency: true } } },
+  });
+  revalidateBookingViews(bookingId, booking?.tourId);
+
+  const para = (n: number) =>
+    `${n.toLocaleString("tr-TR")} ${booking?.tour.currency === "EUR" ? "€" : booking?.tour.currency === "USD" ? "$" : "₺"}`;
+
+  let message = `${res.removed} yolcu rezervasyondan çıkarıldı. Koltukları satışa açıldı; yeni toplam ${para(res.newTotal)}.`;
+  if (res.refundDue > 0)
+    message += ` Fazla tahsilat: ${para(res.refundDue)} — iade edilmesi gerekiyor.`;
+  if (res.roomsNeedReview)
+    message += " Konaklamalı tur: oda dağılımını gözden geçirin.";
+
+  return { ok: true, message };
+}

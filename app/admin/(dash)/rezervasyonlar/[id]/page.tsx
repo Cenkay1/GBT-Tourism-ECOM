@@ -23,6 +23,8 @@ import CancelBookingButton from "@/components/admin/CancelBookingButton";
 import ChangeSeatForm from "@/components/admin/ChangeSeatForm";
 import InvoiceRetryButton from "@/components/admin/InvoiceRetryButton";
 import CollectionPanel from "@/components/admin/CollectionPanel";
+import CancelPassengersForm from "@/components/admin/CancelPassengersForm";
+import { listCancellations, refundDueOf } from "@/lib/booking-cancel";
 import TransferPanel from "@/components/admin/TransferPanel";
 import BookingContactForm from "@/components/admin/BookingContactForm";
 import PassengerEditor from "@/components/admin/PassengerEditor";
@@ -132,6 +134,13 @@ export default async function BookingDetail({
   // rezervasyonda açıktır — iptal/süresi dolmuş kayıtta düzeltmenin karşılığı
   // yok. Aynı kural lib/booking-edit.ts'te sunucu tarafında da uygulanıyor.
   const canEditInfo = b.status === "ODENDI" || b.status === "BEKLIYOR";
+
+  // Kısmi iptalde çıkarılmış yolcular: toplam tutarın neden düştüğünün
+  // tek izi bu kayıtlar (yolcu satırı siliniyor).
+  const cancellations = await listCancellations(b.id);
+  // Toplam düşünce tahsil edilen para fazla kalabilir; bakiye hesabı bunu
+  // 0'a kırptığı için ayrıca gösteriliyor.
+  const refundDue = refundDueOf(b.totalAmount, b.paidAmount);
 
   const canChangeSeat = b.tour.bookingType === "KOLTUK" &&
     (b.status === "ODENDI" || (b.status === "BEKLIYOR" && (!b.holdExpiresAt || b.holdExpiresAt > new Date())));
@@ -351,6 +360,54 @@ export default async function BookingDetail({
               currency: b.tour.currency,
             }))}
           />
+
+          {/* Kısmi iptal — vazgeçen yolcuyu kayıttan çıkar (kayıt silinmeden) */}
+          {canEditInfo && (
+            <CancelPassengersForm
+              bookingId={b.id}
+              totalAmount={b.totalAmount}
+              paidAmount={b.paidAmount}
+              currency={b.tour.currency}
+              passengers={b.passengers.map((p) => ({
+                id: p.id,
+                firstName: p.firstName,
+                lastName: p.lastName,
+                seatCode: p.seatCode,
+              }))}
+            />
+          )}
+
+          {/* Çıkarılmış yolcular — tutar neden düştü sorusunun cevabı */}
+          {cancellations.length > 0 && (
+            <section className="rounded-2xl bg-white p-6 shadow-sm">
+              <h2 className="font-bold text-brand">
+                Çıkarılan yolcular ({cancellations.length})
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {cancellations.map((c) => (
+                  <li
+                    key={c.id}
+                    className="rounded-lg bg-slate-50 px-3 py-2 text-sm"
+                  >
+                    <span className="font-medium text-slate-800">
+                      {c.firstName} {c.lastName}
+                    </span>
+                    {c.seatCode && (
+                      <span className="ml-2 text-xs text-slate-500">
+                        {c.seatCode} koltuğu
+                      </span>
+                    )}
+                    <span className="ml-2 text-xs text-slate-500">
+                      −{formatPrice(c.amount, b.tour.currency)}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      {c.reason} · {formatDate(c.createdAt.toISOString())}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* Tahsilat — ön satış bakiyesi ve elden kısmi ödemeler */}
           <CollectionPanel
@@ -641,6 +698,25 @@ export default async function BookingDetail({
                     Son ödeme: {formatDate(b.balanceDueAt.toISOString())}
                     {b.balanceDueAt < new Date() && " · süresi geçti"}
                   </p>
+                )}
+                {/* Fazla tahsilat: kısmi iptalde toplam düşünce doğar.
+                    Bakiye hesabı negatifi 0'a kırptığı için burada ayrıca
+                    gösterilmezse para hiçbir yerde görünmezdi. */}
+                {refundDue > 0 && (
+                  <div className="mt-1 rounded-lg bg-amber-50 px-3 py-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-amber-900">
+                        İade edilecek
+                      </span>
+                      <span className="font-extrabold text-amber-900">
+                        {formatPrice(refundDue, b.tour.currency)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-amber-800">
+                      Tahsil edilen tutar güncel toplamı aşıyor. Otomatik iade
+                      yapılmaz — parayı müşteriye siz ulaştırın.
+                    </p>
+                  </div>
                 )}
               </div>
             )}
