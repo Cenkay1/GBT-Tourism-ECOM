@@ -39,7 +39,21 @@ export function tourSaveErrorMessage(e: unknown, ref?: string): string {
         "`npx tsx scripts/deploy-migrate.ts` çalıştırıldıktan sonra tekrar deneyin."
       );
     }
-    return "Bu kayıt zaten var (benzersizlik çakışması). Alanları kontrol edip tekrar deneyin.";
+    if (target.includes("slug")) {
+      return (
+        "Bu tur adı başka bir turda kullanılıyor. Çöp kutusundaki (Son Silinenler) " +
+        "bir tur da aynı adı tutuyor olabilir — adı biraz değiştirin ya da " +
+        "eski turu Son Silinenler'den kalıcı silin."
+      );
+    }
+    // SQLite sürücüsü hangi alanın çakıştığını BİLDİRMEYEBİLİR (meta.target
+    // boş gelir). O durumda en sık sebebi söylemek, görevliyi "alanları
+    // kontrol edin" diye boşlukta bırakmaktan iyidir.
+    return (
+      "Kaydedilemedi: bu değerlerden biri başka bir kayıtta kullanılıyor. " +
+      "En sık sebep tur adının çakışmasıdır — çöp kutusundaki (Son Silinenler) " +
+      "bir tur da aynı adı tutuyor olabilir. Adı biraz değiştirip tekrar deneyin."
+    );
   }
   // Tanınmayan hata: bu geçici bir çakışma olmayabilir, gerçek bir yazılım
   // hatası olabilir. Operatöre bunu açıkça söylüyoruz ve varsa, sunucu

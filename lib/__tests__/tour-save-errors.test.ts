@@ -17,12 +17,25 @@ describe("tourSaveErrorMessage", () => {
     expect(tourSaveErrorMessage(err)).toContain("deploy-migrate");
   });
 
-  it("diğer benzersizlik çakışmalarına genel mesaj verir", () => {
+  it("slug çakışmasında çöp kutusunu işaret eder", () => {
+    // Çöp kutusundaki bir tur adresi tutuyor olabilir: görevlinin
+    // bakacağı yeri söylemezsek "alanları kontrol edin" boşlukta kalıyor.
     const err = { code: "P2002", meta: { target: ["slug"] } };
 
     const msg = tourSaveErrorMessage(err);
 
-    expect(msg).toContain("zaten var");
+    expect(msg).toContain("Son Silinenler");
+    expect(msg).not.toContain("deploy-migrate");
+  });
+
+  it("hangi alanın çakıştığı BİLİNMESE de en sık sebebi söyler", () => {
+    // SQLite sürücüsü meta.target'ı boş bırakabiliyor; gerçek hatada
+    // böyle geldi (bkz. uniqueSlug / çöp kutusu filtresi).
+    const err = { code: "P2002", meta: {} };
+
+    const msg = tourSaveErrorMessage(err);
+
+    expect(msg).toContain("Son Silinenler");
     expect(msg).not.toContain("deploy-migrate");
   });
 
@@ -63,7 +76,7 @@ describe("tourSaveErrorMessage", () => {
 
     const msg = tourSaveErrorMessage(err, "AB12CD");
 
-    expect(msg).toContain("zaten var");
+    expect(msg).toContain("Son Silinenler");
     expect(msg).not.toContain("AB12CD");
   });
 

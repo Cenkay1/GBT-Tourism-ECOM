@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { prisma } from "@/lib/db";
+import { prisma, rawPrismaClient } from "@/lib/db";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { getSessionEmail } from "@/lib/auth";
 import {
@@ -87,13 +87,35 @@ function slugify(s: string): string {
     .replace(/-+/g, "-");
 }
 
+// Turun adres satırındaki benzersiz kimliği. Çakışırsa sonuna -2, -3… eklenir.
+//
+// FİLTRESİZ istemci kullanılır — bu kritik: `prisma` (lib/db.ts) çöp
+// kutusundaki turları TÜM okumalardan düşürüyor, findUnique dahil. Filtreli
+// istemciyle bakıldığında silinmiş bir turun adresi "boş" görünüyor, oraya
+// yazılmaya çalışılıyor ve veritabanının UNIQUE kuralı araya giriyordu:
+// görevli yalnızca fiyatı değiştirmek istediğinde bile
+// "Bu kayıt zaten var (benzersizlik çakışması)" hatası alıyordu.
+//
+// Örnek: "safranbolu-turu" çöp kutusuna atılmış, canlı tur "safranbolu-turu-3"
+// adresinde. Düzenlemede filtreli sorgu "safranbolu-turu"yu boş sanıp oraya
+// taşımak istiyor → çakışma. Silinen tur 25 gün geri yüklenebildiği için
+// adresi de o süre boyunca rezerve sayılmalı.
 async function uniqueSlug(base: string, excludeId?: string): Promise<string> {
-  let slug = slugify(base) || "tur";
-  let i = 1;
-  while (true) {
-    const found = await prisma.tour.findUnique({ where: { slug } });
-    if (!found || found.id === excludeId) return slug;
-    slug = `${slugify(base)}-${++i}`;
+  const db = rawPrismaClient();
+  try {
+    const root = slugify(base) || "tur";
+    let slug = root;
+    let i = 1;
+    while (true) {
+      const found = await db.tour.findUnique({
+        where: { slug },
+        select: { id: true },
+      });
+      if (!found || found.id === excludeId) return slug;
+      slug = `${root}-${++i}`;
+    }
+  } finally {
+    await db.$disconnect();
   }
 }
 
